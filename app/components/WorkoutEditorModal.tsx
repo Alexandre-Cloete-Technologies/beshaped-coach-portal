@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { addDoc, collection, doc, Timestamp, updateDoc } from "firebase/firestore";
 import {
   Search,
@@ -35,6 +35,8 @@ interface WorkoutEditorModalProps {
   /** When set, "Save as Template" updates this document instead of creating a new one. */
   existingWorkoutId?: string | null;
   onClose: (result: { workoutName: string; exercises: ModalExercise[] }) => void;
+  /** When set, the × button, Escape and a Cancel button close without applying any edits. */
+  onCancel?: () => void;
   onTemplateSaved?: () => void;
   onDelete?: () => void;
 }
@@ -48,6 +50,7 @@ export default function WorkoutEditorModal({
   loadingExercises,
   existingWorkoutId = null,
   onClose,
+  onCancel,
   onTemplateSaved,
   onDelete,
 }: WorkoutEditorModalProps) {
@@ -139,6 +142,9 @@ export default function WorkoutEditorModal({
     });
   };
 
+  // Escape cancels (only when the caller supports cancelling). Kept above the early return (rules of hooks).
+  useEscapeToCancel(isOpen, onCancel);
+
   if (!isOpen) return null;
 
   const addExerciseToWorkout = (exercise: ModalExercise) => {
@@ -218,6 +224,9 @@ export default function WorkoutEditorModal({
       exercises: localExercises,
     });
   };
+
+  // × and Escape discard edits when the caller supports cancelling; otherwise they behave like Done (as before).
+  const handleDismiss = onCancel ?? handleDone;
 
   const handleSaveAsTemplate = async () => {
     if (savingTemplate) return;
@@ -304,7 +313,7 @@ export default function WorkoutEditorModal({
           </div>
           <button
             type="button"
-            onClick={handleDone}
+            onClick={handleDismiss}
             className="shrink-0 p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
             aria-label="Close"
           >
@@ -677,6 +686,15 @@ export default function WorkoutEditorModal({
           )}
         </div>
         <div className="flex items-center gap-2">
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="px-4 py-2 rounded-lg font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+            >
+              Cancel
+            </button>
+          )}
           <button
             onClick={handleSaveAsTemplate}
             disabled={savingTemplate}
@@ -719,3 +737,15 @@ export default function WorkoutEditorModal({
   );
 }
 
+
+/** Calls `onCancel` when Escape is pressed while the dialog is open. */
+function useEscapeToCancel(isOpen: boolean, onCancel?: () => void) {
+  useEffect(() => {
+    if (!isOpen || !onCancel) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onCancel]);
+}

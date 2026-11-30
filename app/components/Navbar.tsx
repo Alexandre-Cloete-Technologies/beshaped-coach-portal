@@ -3,81 +3,70 @@
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import {
-  LayoutDashboard,
-  Users,
-  Calendar,
-  Library,
-  Dumbbell,
-  ClipboardList,
-} from "lucide-react";
+import { Languages } from "lucide-react";
 import SignedInUser from "./SignedInUser";
+import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
+import { navItems, isNavItemActive, navItemActiveClass, navItemIdleClass } from "./navItems";
 
-interface NavItem {
-  icon: React.ReactNode;
-  label: string;
-  href: string;
-}
-
-const navItems: NavItem[] = [
-  { icon: <LayoutDashboard size={18} />, label: "Dashboard", href: "/" },
-  { icon: <Users size={18} />, label: "Clients", href: "/clients" },
-  { icon: <ClipboardList size={18} />, label: "Assessment", href: "/assessment" },
-  { icon: <Calendar size={18} />, label: "Programs", href: "/programs" },
-  { icon: <Library size={18} />, label: "Exercises", href: "/exercises" },
-  { icon: <Dumbbell size={18} />, label: "Workouts", href: "/workouts" },
-];
-
+/**
+ * The main menu as a top bar, for full-width editors (program builder, workout editor). Same items, labels, language
+ * switch and styles as the left Sidebar. Labels show on wide screens; narrower screens get icons only (with tooltips)
+ * so the bar never scrolls sideways.
+ */
 export default function Navbar() {
   const pathname = usePathname();
+  const { locale, toggleLocale } = useLocale();
+  const t = useMessages();
 
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+    <header className="sticky top-0 z-50 w-full border-b border-sidebar-border bg-sidebar">
       <div className="flex h-14 min-h-14 items-center justify-between gap-4 px-4 md:px-6">
         <Link href="/" className="flex shrink-0 items-center gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-neutral-900">
-            <Image
-              src="/logotwo.png"
-              alt="Company logo"
-              width={36}
-              height={36}
-              className="h-auto w-full object-contain"
-            />
+            <Image src="/logotwo.png" alt="Company logo" width={36} height={36} className="h-auto w-full object-contain" />
           </div>
           <div className="hidden sm:block">
-            <p className="text-sm font-semibold leading-tight text-foreground">BeShaped Fitness</p>
-            <p className="text-xs text-muted-foreground">Coach Portal</p>
+            <p className="whitespace-nowrap text-[15px] font-semibold leading-tight tracking-tight text-sidebar-foreground">
+              BeShaped Fitness
+            </p>
+            <p className="text-xs text-muted-foreground">{t.coachPortal}</p>
           </div>
         </Link>
 
-        <nav className="min-w-0 flex-1 overflow-x-auto" aria-label="Main">
-          <ul className="flex items-center justify-center gap-0.5 py-1 sm:gap-1">
-            {navItems.map((item) => {
-              const isActive =
-                item.href === "/"
-                  ? pathname === "/"
-                  : pathname === item.href || pathname.startsWith(`${item.href}/`);
-              return (
-                <li key={item.label} className="shrink-0">
-                  <Link
-                    href={item.href}
-                    className={`flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:gap-2 sm:px-3 sm:text-sm ${
-                      isActive
-                        ? "bg-beshaped-green/10 text-beshaped-dark-green dark:bg-beshaped-green/15 dark:text-beshaped-green"
-                        : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                    }`}
-                  >
-                    {item.icon}
-                    <span className="hidden sm:inline">{item.label}</span>
-                  </Link>
-                </li>
-              );
-            })}
+        <nav className="min-w-0 flex-1" aria-label="Main">
+          <ul className="flex items-center justify-center gap-1">
+            {navItems.map(({ icon: Icon, label, href }) => (
+              <li key={label} className="shrink-0">
+                <Link
+                  href={href}
+                  title={t.nav[label]}
+                  aria-label={t.nav[label]}
+                  className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors ${
+                    isNavItemActive(href, pathname) ? navItemActiveClass : navItemIdleClass
+                  }`}
+                >
+                  <Icon size={18} />
+                  <span className="hidden xl:inline">{t.nav[label]}</span>
+                </Link>
+              </li>
+            ))}
           </ul>
         </nav>
 
-        <div className="hidden max-w-[240px] shrink-0 border-l border-border pl-4 sm:block">
-          <SignedInUser compact />
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleLocale}
+            title={locale === "en" ? t.switchToAfrikaans : t.switchToEnglish}
+            aria-label={locale === "en" ? t.switchToAfrikaans : t.switchToEnglish}
+            className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors ${navItemIdleClass}`}
+          >
+            <Languages size={18} />
+            <span className="hidden xl:inline">{locale === "en" ? "Afrikaans" : "English"}</span>
+          </button>
+          <div className="hidden max-w-[240px] border-l border-border pl-4 sm:block">
+            <SignedInUser compact />
+          </div>
         </div>
       </div>
     </header>

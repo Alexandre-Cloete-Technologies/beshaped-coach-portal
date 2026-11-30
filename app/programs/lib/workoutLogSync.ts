@@ -171,5 +171,17 @@ export const syncWorkoutLogsForProgramChange = async (
     }
   } catch (syncError) {
     console.error("Error syncing workoutLogs for program change:", syncError);
+    // Surface it: the program itself is saved, but clients' upcoming workouts may still show the old version.
+    throw new WorkoutLogSyncError();
   }
 };
+
+/** The program was saved, but updating clients' upcoming workouts failed (safe to retry by saving again). */
+export class WorkoutLogSyncError extends Error {
+  constructor() {
+    super(
+      "The program was saved, but some clients' upcoming workouts couldn't be updated. Click Save Changes again to retry."
+    );
+    this.name = "WorkoutLogSyncError";
+  }
+}

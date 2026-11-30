@@ -31,7 +31,7 @@ interface ProgramCardProps {
 function AccessTag({ accessType, price }: Pick<ProgramData, "accessType" | "price">) {
   if (!accessType) return null;
   const label =
-    accessType === "paid" ? (price != null ? `$${price}` : "Paid") : accessType === "assigned" ? "Custom" : "Free";
+    accessType === "paid" ? (price != null ? `N$${price}` : "Paid") : accessType === "assigned" ? "Custom" : "Free";
   // Brand green (the action shade, so the white text stays readable), same for every access type.
   return (
     <span className="inline-flex shrink-0 items-center rounded-none bg-action px-3 py-1 text-xs font-medium text-white">
