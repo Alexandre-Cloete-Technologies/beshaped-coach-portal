@@ -1,38 +1,12 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { 
-  LayoutDashboard, 
-  Users, 
-  Calendar, 
-  Library, 
-  Dumbbell,
-  ClipboardList,
-  UtensilsCrossed,
-  Languages
-} from "lucide-react";
+import { Languages } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import SignedInUser from "./SignedInUser";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
-import type { Messages } from "@/lib/i18n/messages";
-
-interface NavItem {
-  icon: React.ReactNode;
-  label: keyof Messages["nav"];
-  href: string;
-}
-
-const navItems: NavItem[] = [
-  { icon: <LayoutDashboard size={20} />, label: "dashboard", href: "/" },
-  { icon: <Users size={20} />, label: "clients", href: "/clients" },
-  { icon: <ClipboardList size={20} />, label: "assessment", href: "/assessment" },
-  { icon: <Calendar size={20} />, label: "programs", href: "/programs" },
-  { icon: <Library size={20} />, label: "exercises", href: "/exercises" },
-  { icon: <Dumbbell size={20} />, label: "workouts", href: "/workouts" },
-  { icon: <UtensilsCrossed size={20} />, label: "nutrition", href: "/nutrition" },
-  // { icon: <CreditCard size={20} />, label: "Billing", href: "/billing" },
-];
+import { navItems, isNavItemActive, navItemActiveClass, navItemIdleClass } from "./navItems";
 
 export default function Sidebar() {
   const pathname = usePathname();
@@ -43,13 +17,13 @@ export default function Sidebar() {
       {/* Logo Section */}
       <div className="p-5 flex items-center gap-3">
         <div className="w-10 h-10 rounded-xl bg-neutral-900 flex items-center justify-center">
-        <Image
-              src={"/logotwo.png"}
-              alt="Company Logo"
-              width={40}
-              height={50}
-              className="h-auto w-full object-contain"
-            />
+          <Image
+            src={"/logotwo.png"}
+            alt="Company Logo"
+            width={40}
+            height={50}
+            className="h-auto w-full object-contain"
+          />
         </div>
         <div className="min-w-0">
           <p className="whitespace-nowrap text-[15px] font-semibold leading-tight tracking-tight text-sidebar-foreground">
@@ -61,27 +35,19 @@ export default function Sidebar() {
 
       <nav className="flex-1 px-3 py-4">
         <ul className="space-y-1">
-          {navItems.map((item) => {
-            const isActive =
-              item.href === "/"
-                ? pathname === "/"
-                : pathname === item.href || pathname.startsWith(`${item.href}/`);
-            return (
-              <li key={item.label}>
-                <Link
-                  href={item.href}
-                  className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
-                    isActive
-                      ? "bg-beshaped-green/10 font-medium text-beshaped-dark-green dark:bg-beshaped-green/15 dark:text-beshaped-green"
-                      : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                  }`}
-                >
-                  {item.icon}
-                  {t.nav[item.label]}
-                </Link>
-              </li>
-            );
-          })}
+          {navItems.map(({ icon: Icon, label, href }) => (
+            <li key={label}>
+              <Link
+                href={href}
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
+                  isNavItemActive(href, pathname) ? navItemActiveClass : navItemIdleClass
+                }`}
+              >
+                <Icon size={20} />
+                {t.nav[label]}
+              </Link>
+            </li>
+          ))}
         </ul>
       </nav>
 

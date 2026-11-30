@@ -82,6 +82,8 @@ export interface WorkoutTemplate {
   description?: string;
   tags?: string[];
   templateExercises?: WorkoutTemplateExercise[];
+  /** Who made it: the coach's uid on newer workouts; older ones may hold "coach"/"admin" or nothing. */
+  createdBy?: string;
 }
 
 export interface WorkoutCard {
@@ -184,15 +186,42 @@ const emptyWorkout = (dayIdx: number): InternalWorkout => ({
 });
 
 /**
- * A phaseId that can't collide with another phase of the program (the default "phase_1" or an earlier
+ * A phaseId that can't collide with another phase of the program (older programs' "phase_1" or an earlier
  * `phase_${Date.now()}_${index}`). Workout log doc ids contain it, so it must stay stable and never be
  * reused (decided 2026-10-20, beshaped-backend#38): only [A-Za-z0-9_-], at most 40 characters.
  */
 const newPhaseId = (): string =>
   `phase_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
+/** Whether a program has anything a coach entered: a name, description, extra phases, or any workout/rest day. */
+export const programHasContent = (p: ProgramFormData): boolean =>
+  p.name.trim() !== "" ||
+  p.description.trim() !== "" ||
+  p.phases.length > 1 ||
+  p.phases.some((phase) => phase.workouts.some((w) => w.isRestDay || !!w.workoutName));
+
+/** A day in the program: which phase, and the day's index within that phase. */
+export interface DaySlot {
+  phaseIdx: number;
+  dayIdx: number;
+}
+
+/**
+ * What moves when a day is copied or moved: the workout (or rest day) itself, never the slot's week/day numbers.
+ * Per-position workout ids ("workout_<phase>_<day>") are cleared so the save gives the new position its own id;
+ * saved-workout ids are kept. Exercises are deep-copied.
+ */
+const dayContent = (w: InternalWorkout): Omit<InternalWorkout, "dayNumber" | "weekNumber"> => ({
+  isRestDay: w.isRestDay,
+  workoutId: w.workoutId && !w.workoutId.startsWith("workout_") ? w.workoutId : null,
+  workoutName: w.isRestDay ? null : w.workoutName,
+  description: w.description || "",
+  estimatedDuration: w.estimatedDuration || 0,
+  exercises: (w.exercises || []).map((ex) => ({ ...ex, musclesInvolved: [...(ex.musclesInvolved || [])] })),
+});
+
 const makeEmptyPhase = (index: number, durationWeeks: number): InternalPhase => ({
-  phaseId: `phase_${Date.now()}_${index}`,
+  phaseId: newPhaseId(),
   name: `Phase ${index + 1}`,
   description: "",
   order: index,
@@ -208,9 +237,10 @@ const createDefaultProgram = (): ProgramFormData => ({
   price: null,
   phases: [
     {
-      phaseId: "phase_1",
+      // Unique, never "phase_1": a cleared or restarted program must not reuse an earlier phase's id.
+      phaseId: newPhaseId(),
       name: "Phase 1",
-      description: "Define the focus for this phase",
+      description: "",
       order: 0,
       durationWeeks: 2,
       focusAreas: [],
@@ -340,7 +370,9 @@ export interface SelectedSlot {
 
 /** The saved workouts for the builder sidebar (no state; the hook applies the result). */
 async function loadWorkoutTemplates(): Promise<WorkoutTemplate[]> {
-  const workoutsSnapshot = await getDocs(collection(db, "workouts"));
+  // Offline, getDocs answers from the (empty) cache instead of failing: count that as a failed load, so the panel
+  // says it couldn't load rather than "No saved workouts yet".
+  const workoutsSnapshot = requireServerResult(await getDocs(collection(db, "workouts")));
   if (workoutsSnapshot.empty) return [];
 
   const fetchedTemplates: WorkoutTemplate[] = [];
@@ -417,6 +449,7 @@ async function loadWorkoutTemplates(): Promise<WorkoutTemplate[]> {
           )
         : [],
       templateExercises,
+      createdBy: typeof data.createdBy === "string" ? data.createdBy : undefined,
     });
   });
 
@@ -432,18 +465,29 @@ export function useProgramEditor({
 }: UseProgramEditorOptions) {
   // Program state
   // A saved browser draft (builder only, when draftKey is set) wins over the initial program. Read once here:
-  // protected pages only render in the browser, after sign-in, so localStorage is available.
-  const [program, setProgram] = useState<ProgramFormData>(() => {
+  // protected pages only render in the browser, after sign-in, so localStorage is available. The draft is stored as
+  // { savedAt, program }; older drafts were the bare program.
+  const [initialState] = useState<{ program: ProgramFormData; restoredDraftAt: number | null }>(() => {
     if (draftKey && typeof window !== "undefined") {
       try {
         const stored = localStorage.getItem(draftKey);
-        if (stored) return normalizeInitialProgram(JSON.parse(stored) as Partial<ProgramFormData>);
+        if (stored) {
+          const parsed = JSON.parse(stored) as { savedAt?: number; program?: Partial<ProgramFormData> } & Partial<ProgramFormData>;
+          const restored = normalizeInitialProgram(parsed.program ?? parsed);
+          return {
+            program: restored,
+            restoredDraftAt: programHasContent(restored) ? (typeof parsed.savedAt === "number" ? parsed.savedAt : 0) : null,
+          };
+        }
       } catch {
         // ignore a corrupt draft
       }
     }
-    return normalizeInitialProgram(initialProgram);
+    return { program: normalizeInitialProgram(initialProgram), restoredDraftAt: null };
   });
+  const [program, setProgram] = useState<ProgramFormData>(initialState.program);
+  /** When a draft with real content was restored on open: its save time (0 if unknown), else null. */
+  const [restoredDraftAt, setRestoredDraftAt] = useState<number | null>(initialState.restoredDraftAt);
 
   // Keep editor state in sync when the parent passes a new program (e.g. detail page after fetch, or after
   // save). Done during render, React's pattern for adjusting state when a prop changes. Keyed off object
@@ -547,7 +591,7 @@ export function useProgramEditor({
       setSavedTemplates(await loadWorkoutTemplates());
     } catch (error) {
       console.error("Error fetching workout templates:", error);
-      setTemplateFetchError("Failed to load saved templates.");
+      setTemplateFetchError("Couldn't load your saved workouts. Check your connection.");
       setSavedTemplates([]);
     } finally {
       setLoadingTemplates(false);
@@ -564,7 +608,7 @@ export function useProgramEditor({
       .catch((error) => {
         console.error("Error fetching workout templates:", error);
         if (!cancelled) {
-          setTemplateFetchError("Failed to load saved templates.");
+          setTemplateFetchError("Couldn't load your saved workouts. Check your connection.");
           setSavedTemplates([]);
         }
       })
@@ -720,6 +764,85 @@ export function useProgramEditor({
     });
   }, []);
 
+  /** Duplicate a phase right after itself, with a new (never reused) phaseId. */
+  const duplicatePhase = useCallback((phaseIdx: number) => {
+    setProgram((prev) => {
+      const source = prev.phases[phaseIdx];
+      if (!source) return prev;
+      const copy: InternalPhase = {
+        ...source,
+        phaseId: newPhaseId(),
+        name: `${source.name || `Phase ${phaseIdx + 1}`} (copy)`,
+        focusAreas: [...(source.focusAreas || [])],
+        workouts: source.workouts.map((w) => ({ ...w, ...dayContent(w) })),
+      };
+      const phases = [...prev.phases];
+      phases.splice(phaseIdx + 1, 0, copy);
+      setExpandedPhases((expanded) => new Set(expanded).add(copy.phaseId));
+      return { ...prev, phases: phases.map((p, i) => ({ ...p, order: i })) };
+    });
+  }, []);
+
+  /** Move a phase one place up (-1) or down (+1). Phase ids stay, so clients' logs keep matching. */
+  const movePhase = useCallback((phaseIdx: number, direction: -1 | 1) => {
+    setProgram((prev) => {
+      const target = phaseIdx + direction;
+      if (target < 0 || target >= prev.phases.length) return prev;
+      const phases = [...prev.phases];
+      [phases[phaseIdx], phases[target]] = [phases[target], phases[phaseIdx]];
+      return { ...prev, phases: phases.map((p, i) => ({ ...p, order: i })) };
+    });
+  }, []);
+
+  /** Swap two days (any phase). Each slot keeps its own week/day numbers; the content moves. */
+  const moveDay = useCallback((from: DaySlot, to: DaySlot) => {
+    if (from.phaseIdx === to.phaseIdx && from.dayIdx === to.dayIdx) return;
+    setProgram((prev) => {
+      const phases = prev.phases.map((p) => ({ ...p, workouts: [...p.workouts] }));
+      const a = phases[from.phaseIdx]?.workouts[from.dayIdx];
+      const b = phases[to.phaseIdx]?.workouts[to.dayIdx];
+      if (!a || !b) return prev;
+      phases[to.phaseIdx].workouts[to.dayIdx] = { ...b, ...dayContent(a) };
+      phases[from.phaseIdx].workouts[from.dayIdx] = { ...a, ...dayContent(b) };
+      return { ...prev, phases };
+    });
+  }, []);
+
+  /** Copy a day's content (workout or rest day) onto another day, replacing it. */
+  const pasteDay = useCallback((source: InternalWorkout, to: DaySlot) => {
+    setProgram((prev) => {
+      const phases = [...prev.phases];
+      const phase = phases[to.phaseIdx];
+      const target = phase?.workouts[to.dayIdx];
+      if (!target) return prev;
+      const workouts = [...phase.workouts];
+      workouts[to.dayIdx] = { ...target, ...dayContent(source) };
+      phases[to.phaseIdx] = { ...phase, workouts };
+      return { ...prev, phases };
+    });
+  }, []);
+
+  /**
+   * Copy one week of a phase onto the next week (replacing what's there). Day/week numbers stay the target's;
+   * generated per-day workout ids are renumbered, saved-workout ids are kept.
+   */
+  const copyWeekToNext = useCallback((phaseIdx: number, weekIdx: number) => {
+    setProgram((prev) => {
+      const phases = [...prev.phases];
+      const phase = { ...phases[phaseIdx] };
+      const workouts = [...phase.workouts];
+      const from = weekIdx * 7;
+      const to = from + 7;
+      if (to + 7 > workouts.length) return prev;
+      for (let d = 0; d < 7; d += 1) {
+        workouts[to + d] = { ...workouts[to + d], ...dayContent(workouts[from + d]) };
+      }
+      phase.workouts = workouts;
+      phases[phaseIdx] = phase;
+      return { ...prev, phases };
+    });
+  }, []);
+
   // Day operations
   const setRestDay = useCallback((phaseIdx: number, dayIdx: number) => {
     setProgram((prev) => {
@@ -852,18 +975,42 @@ export function useProgramEditor({
         const phase = { ...phases[phaseIdx] };
         const workouts = [...phase.workouts];
         const current = workouts[dayIdx];
+        // The dialog only edits exercises, sets and reps: keep each exercise's rest period and notes (the first
+        // occurrence of an exercise keeps its values; new exercises get the defaults).
+        const previousById = new Map<string, InternalExercise>();
+        for (const ex of current.exercises || []) {
+          if (!previousById.has(ex.exerciseId)) previousById.set(ex.exerciseId, ex);
+        }
         const mapped: InternalExercise[] = (result.exercises || []).map(
-          (ex, idx) => ({
-            exerciseId: ex.id,
-            exerciseName: ex.name,
-            order: idx,
-            sets: ex.sets || 3,
-            repsRange: ex.repsRange || "8-12",
-            restPeriod: "60s",
-            notes: null,
-            musclesInvolved: ex.musclesInvolved || [],
-          })
+          (ex, idx) => {
+            const before = previousById.get(ex.id);
+            return {
+              exerciseId: ex.id,
+              exerciseName: ex.name,
+              order: idx,
+              sets: ex.sets || before?.sets || 3,
+              repsRange: ex.repsRange || before?.repsRange || "8-12",
+              restPeriod: before?.restPeriod || "60s",
+              notes: before?.notes ?? null,
+              musclesInvolved: ex.musclesInvolved?.length ? ex.musclesInvolved : before?.musclesInvolved || [],
+            };
+          }
         );
+
+        // Nothing edited (same name, same exercises in the same order with the same sets and reps): leave the day
+        // exactly as it was, so opening a day and pressing Done never changes the program.
+        const unchanged =
+          (result.workoutName || "New Workout") === (current.workoutName || "New Workout") &&
+          mapped.length === (current.exercises || []).length &&
+          mapped.every((ex, i) => {
+            const was = current.exercises[i];
+            return (
+              was.exerciseId === ex.exerciseId &&
+              (was.sets || 3) === ex.sets &&
+              (was.repsRange || "8-12") === ex.repsRange
+            );
+          });
+        if (unchanged) return prev;
 
         if (result.exercises.length > 0) {
           workouts[dayIdx] = {
@@ -903,6 +1050,7 @@ export function useProgramEditor({
     setPhaseDescriptionDraft("");
     setPhaseMenuOpenId(null);
     setPhasePendingDeleteIdx(null);
+    setRestoredDraftAt(null);
     if (draftKey && typeof window !== "undefined") {
       localStorage.removeItem(draftKey);
     }
@@ -925,7 +1073,12 @@ export function useProgramEditor({
     if (typeof window === "undefined") return;
     const timer = setTimeout(() => {
       try {
-        localStorage.setItem(draftKey, JSON.stringify(program));
+        // Only keep a draft once there's something in it; an empty builder leaves no draft behind.
+        if (programHasContent(program)) {
+          localStorage.setItem(draftKey, JSON.stringify({ savedAt: Date.now(), program }));
+        } else {
+          localStorage.removeItem(draftKey);
+        }
       } catch {
         // ignore quota / serialization issues
       }
@@ -950,12 +1103,23 @@ export function useProgramEditor({
     updatePhaseDescription,
     updatePhaseDuration,
 
+    // phase order / copies
+    duplicatePhase,
+    movePhase,
+
     // day ops
+    moveDay,
+    pasteDay,
+    copyWeekToNext,
     setRestDay,
     clearDay,
     dropWorkoutOnDay,
     dropTemplateOnDay,
     applyWorkoutEdit,
+
+    // browser draft (new programs)
+    restoredDraftAt,
+    dismissDraftNotice: () => setRestoredDraftAt(null),
 
     // reset
     resetProgram,
