@@ -15,7 +15,8 @@ import { useSaveShortcut, useUnsavedChangesWarning } from "./lib/useEditorGuards
 
 type EditableMeal = Meal & { category?: MealCategory };
 
-const snapshotOf = (m: EditableMeal) => JSON.stringify({ name: m.name, items: m.items, category: m.category ?? null });
+const snapshotOf = (m: EditableMeal) =>
+  JSON.stringify({ name: m.name, items: m.items, category: m.category ?? null, timing: m.timing ?? "", note: m.note ?? "" });
 
 interface InitialState {
   meal: EditableMeal;
@@ -28,7 +29,7 @@ function loadInitial(mealId?: string): InitialState {
   if (!mealId) return { meal: empty, snapshot: snapshotOf(empty), notFound: false };
   const stored = getSavedMeal(mealId);
   if (!stored) return { meal: empty, snapshot: snapshotOf(empty), notFound: true };
-  const meal = { id: stored.id, name: stored.name, items: stored.items, category: stored.category };
+  const meal = { id: stored.id, name: stored.name, items: stored.items, category: stored.category, timing: stored.timing, note: stored.note };
   return { meal, snapshot: snapshotOf(meal), notFound: false };
 }
 
@@ -51,7 +52,7 @@ export default function SavedMealEditor({ mealId }: { mealId?: string }) {
     setSaving(true);
     try {
       const saved = saveSavedMeal(meal, copy.untitledMeal);
-      const next = { id: saved.id, name: saved.name, items: saved.items, category: saved.category };
+      const next = { id: saved.id, name: saved.name, items: saved.items, category: saved.category, timing: saved.timing, note: saved.note };
       setMeal(next);
       setSavedSnapshot(snapshotOf(next));
       if (isNew) {
@@ -72,7 +73,7 @@ export default function SavedMealEditor({ mealId }: { mealId?: string }) {
 
   if (initial.notFound) {
     return (
-      <div className="mx-auto max-w-6xl p-8">
+      <div className="w-full p-8">
         <Breadcrumbs
           items={[
             { label: copy.title, href: "/nutrition" },
@@ -99,7 +100,7 @@ export default function SavedMealEditor({ mealId }: { mealId?: string }) {
 
   return (
     <>
-      <div className="mx-auto max-w-6xl p-8">
+      <div className="w-full p-8">
         <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div className="min-w-0 flex-1">
             <Breadcrumbs
