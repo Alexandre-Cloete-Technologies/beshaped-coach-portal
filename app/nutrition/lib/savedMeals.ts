@@ -131,6 +131,8 @@ export function saveSavedMeal(meal: Meal & { category?: MealCategory }, untitled
     name: meal.name.trim() || untitled,
     category: meal.category,
     items: meal.items,
+    timing: meal.timing,
+    note: meal.note,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
@@ -155,7 +157,17 @@ export function duplicateSavedMeal(id: string, copySuffix: string, untitled: str
 
 /** A detached copy with fresh ids, so a plan's meal and the library meal can change independently. */
 export function copyOfMeal(meal: Meal): Meal {
-  return { id: newId(), name: meal.name, items: meal.items.map((it) => ({ ...it, id: newId() })) };
+  return {
+    id: newId(),
+    name: meal.name,
+    timing: meal.timing,
+    note: meal.note,
+    items: meal.items.map((it) => ({
+      ...it,
+      id: newId(),
+      alternatives: it.alternatives?.map((alt) => ({ ...alt, id: newId() })),
+    })),
+  };
 }
 
 const CATEGORY_WORDS: Record<MealCategory, string[]> = {

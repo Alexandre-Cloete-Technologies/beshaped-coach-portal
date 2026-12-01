@@ -12,185 +12,189 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
-import { Exercise, getCategoryFromMuscle } from "./exercise";
+import { useLeaveGuard } from "@/lib/useLeaveGuard";
+import { useToast } from "@/lib/toast";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
+import { Exercise, exerciseGroupFromDoc } from "./exercise";
+import { canEditWorkout } from "./ownership";
 import { ModalExercise } from "../../components/WorkoutEditorModal";
 
-import { useToast } from "@/lib/toast";
-/** Sets as free text in the editor (same idea as reps); parsed when saving. */
-export type CreateWorkoutExercise = Omit<ModalExercise, "sets"> & { sets?: string };
+/**
+ * One row of the workout being edited. Sets are free text in the editor (like reps) and checked when saving.
+ * `rowId` is this row's own key, so React keeps inputs attached to the right row after a reorder (the same
+ * exercise can be in a workout twice). `missing` marks a saved exercise that's no longer in the library: it's
+ * kept as it was, not dropped.
+ */
+export type CreateWorkoutExercise = Omit<ModalExercise, "sets"> & {
+  rowId: string;
+  sets?: string;
+  missing?: boolean;
+};
+
+let rowCounter = 0;
+function newRowId(): string {
+  rowCounter += 1;
+  return `row-${Date.now().toString(36)}-${rowCounter}`;
+}
 
 export function toCreateWorkoutExercise(ex: Exercise): CreateWorkoutExercise {
   return {
     ...ex,
-    difficulty: ex.difficulty,
+    rowId: newRowId(),
     sets: "3",
     repsRange: "8-12",
   };
 }
 
-export function targetSetsFromForm(s: string | undefined): number {
-  const n = parseInt(String(s ?? "").trim(), 10);
-  return Number.isFinite(n) ? Math.max(0, n) : 0;
+export const MAX_SETS = 20;
+
+/** A whole number of sets from 1 to MAX_SETS, or null when the text isn't one. */
+export function parseSets(s: string | undefined): number | null {
+  const text = String(s ?? "").trim();
+  if (!/^\d+$/.test(text)) return null;
+  const n = Number(text);
+  return n >= 1 && n <= MAX_SETS ? n : null;
 }
 
 export type InitialExerciseRef = {
   exerciseId: string;
+  /** The name stored on the workout, shown if the exercise is no longer in the library. */
+  exerciseName?: string;
   targetSets?: number;
   targetReps?: string;
 };
 
 export type UseWorkoutEditorOptions = {
   initialWorkoutName?: string;
-  initialExercises?: CreateWorkoutExercise[];
+  initialDescription?: string;
   /**
-   * Lightweight refs hydrated against the exercise library once it loads.
-   * Use this when you only have saved rows (e.g. from a workout doc) and
-   * don't want to refetch the library yourself.
+   * The saved rows of the workout being edited, matched against the exercise library once it loads.
    */
   initialExerciseRefs?: InitialExerciseRef[];
   /** If provided, save updates this workout doc instead of creating a new one. */
   existingWorkoutId?: string;
-  /** Path to navigate to after a successful save. Defaults to "/workouts". */
-  redirectTo?: string;
+  /** The saved workout's creator (see ownership.ts); null for a shared workout. */
+  ownerUid?: string | null;
 };
 
-export type WorkoutEditorState = {
-  // Workout name
-  workoutName: string;
-  setWorkoutName: (name: string) => void;
-  nameError: boolean;
-  setNameError: (error: boolean) => void;
-  workoutNameInputRef: React.RefObject<HTMLInputElement | null>;
+/** What decides whether there are unsaved changes: name, description and each row's exercise, sets and reps. */
+function snapshotOf(name: string, description: string, rows: CreateWorkoutExercise[]): string {
+  return JSON.stringify({
+    name: name.trim(),
+    description: description.trim(),
+    rows: rows.map((r) => [r.id, (r.sets ?? "").trim(), (r.repsRange ?? "").trim()]),
+  });
+}
 
-  // Workout exercises (right column)
-  workoutExercises: CreateWorkoutExercise[];
-  addFromLibrary: (ex: Exercise) => void;
-  removeAt: (index: number) => void;
-  updateExercise: (index: number, field: keyof CreateWorkoutExercise, value: unknown) => void;
-
-  // Library (left column)
-  library: Exercise[];
-  loadingLibrary: boolean;
-  filteredLibrary: Exercise[];
-  libraryCategoryCounts: Record<string, number>;
-
-  // Search + category filter
-  searchQuery: string;
-  setSearchQuery: (q: string) => void;
-  selectedCategories: Set<string>;
-  setSelectedCategories: React.Dispatch<React.SetStateAction<Set<string>>>;
-  toggleCategory: (cat: string) => void;
-
-  // Drag + drop
-  draggedIndex: number | null;
-  onDragStartRow: (index: number) => void;
-  onDragOverRow: (e: React.DragEvent, index: number) => void;
-  onDragEndRow: () => void;
-  onDropBuilder: (e: React.DragEvent<HTMLDivElement>) => void;
-
-  // Focus guard so text selection in Sets/Reps doesn't start a drag
-  inputFocusRowIndex: number | null;
-  setInputFocusRowIndex: (index: number | null) => void;
-  onExerciseInputsBlur: (rowIndex: number) => void;
-
-  // Save
-  saving: boolean;
-  handleSave: () => Promise<void>;
-};
+function exerciseFromDoc(id: string, data: Record<string, unknown>): Exercise {
+  return {
+    id,
+    name: (data.name as string) || "Unnamed Exercise",
+    muscleGroup: exerciseGroupFromDoc(data),
+    equipment: (data.equipment as string) || "None",
+    difficulty: (data.difficulty as Exercise["difficulty"]) || "intermediate",
+  };
+}
 
 export function useWorkoutEditor({
   initialWorkoutName = "",
-  initialExercises,
+  initialDescription = "",
   initialExerciseRefs,
   existingWorkoutId,
-  redirectTo = "/workouts",
-}: UseWorkoutEditorOptions = {}): WorkoutEditorState {
+  ownerUid = null,
+}: UseWorkoutEditorOptions = {}) {
   const toast = useToast();
+  const copy = useMessages().workouts;
   const router = useRouter();
   const { uid, role } = useSignedInCoach();
+  const isEditing = Boolean(existingWorkoutId);
+  // Another coach's workout: it can be changed here, but saving makes the signed-in coach's own copy.
+  const readOnly = isEditing && !canEditWorkout(ownerUid, uid, role);
+  const hasSavedRows = Boolean(initialExerciseRefs?.length);
+
   const [workoutName, setWorkoutName] = useState(initialWorkoutName);
-  const [workoutExercises, setWorkoutExercises] = useState<CreateWorkoutExercise[]>(
-    initialExercises ?? []
+  // The name as last saved, for the page title and breadcrumb.
+  const [savedName, setSavedName] = useState(initialWorkoutName);
+  const [description, setDescription] = useState(initialDescription);
+  const [workoutExercises, setWorkoutExercises] = useState<CreateWorkoutExercise[]>([]);
+  // What was last loaded or saved; null until the saved rows are in, so nothing counts as a change before that.
+  const [baseline, setBaseline] = useState<string | null>(() =>
+    hasSavedRows ? null : snapshotOf(initialWorkoutName, initialDescription, [])
   );
+
   const [library, setLibrary] = useState<Exercise[]>([]);
   const [loadingLibrary, setLoadingLibrary] = useState(true);
+  const [libraryError, setLibraryError] = useState(false);
+  const [libraryReloadKey, setLibraryReloadKey] = useState(0);
+  const hydrated = useRef(!hasSavedRows);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategories, setSelectedCategories] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
-  const [inputFocusRowIndex, setInputFocusRowIndex] = useState<number | null>(null);
   const [nameError, setNameError] = useState(false);
+  // Show invalid sets only after a save attempt, not while the coach is still typing.
+  const [showSetErrors, setShowSetErrors] = useState(false);
   const workoutNameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    let cancelled = false;
     const fetchExercises = async () => {
       try {
         setLoadingLibrary(true);
+        setLibraryError(false);
         const snapshot = await getDocs(collection(db, "exercises"));
-        if (snapshot.empty) {
-          setLibrary([]);
-          return;
-        }
-        const fetched: Exercise[] = snapshot.docs.map((d) => {
-          const data = d.data();
-          let rawMuscle =
-            data.muscleGroup ||
-            data.muscle_group ||
-            data.muscle ||
-            data.muscles ||
-            data.target ||
-            data.bodyPart ||
-            data.primaryMuscle ||
-            data.primary_muscle ||
-            data.musclesInvolved ||
-            data.muscles_involved ||
-            data.muscleGroups ||
-            data.muscle_groups ||
-            data.category ||
-            data.primaryGroup ||
-            "";
-
-          if (Array.isArray(rawMuscle) && rawMuscle.length > 0) rawMuscle = rawMuscle[0];
-          else if (rawMuscle && typeof rawMuscle === "object") {
-            const muscleObj = rawMuscle as { name?: string; title?: string; slug?: string };
-            rawMuscle = muscleObj.name || muscleObj.title || muscleObj.slug || "";
-          }
-
-          return {
-            id: d.id,
-            name: data.name || "Unnamed Exercise",
-            muscleGroup: getCategoryFromMuscle(String(rawMuscle)),
-            equipment: data.equipment || "None",
-            difficulty: data.difficulty || "intermediate",
-          };
-        });
+        if (cancelled) return;
+        const fetched = snapshot.docs.map((d) => exerciseFromDoc(d.id, d.data()));
         setLibrary(fetched);
 
-        if (initialExerciseRefs && initialExerciseRefs.length > 0) {
+        // Fill in the saved rows once. A row whose exercise left the library is kept with its saved name.
+        if (!hydrated.current && initialExerciseRefs) {
+          hydrated.current = true;
           const byId = new Map(fetched.map((e) => [e.id, e]));
-          const hydrated: CreateWorkoutExercise[] = [];
-          for (const ref of initialExerciseRefs) {
+          const rows: CreateWorkoutExercise[] = initialExerciseRefs.map((ref) => {
+            const sets = ref.targetSets != null && ref.targetSets > 0 ? String(ref.targetSets) : "";
+            const reps = ref.targetReps ?? "";
             const ex = byId.get(ref.exerciseId);
-            if (!ex) continue;
-            hydrated.push({
-              ...ex,
-              sets: ref.targetSets != null ? String(ref.targetSets) : "",
-              repsRange: ref.targetReps ?? "",
-            });
-          }
-          setWorkoutExercises(hydrated);
+            if (ex) return { ...ex, rowId: newRowId(), sets, repsRange: reps };
+            return {
+              id: ref.exerciseId,
+              name: ref.exerciseName?.trim() || "Unknown exercise",
+              muscleGroup: "Other",
+              equipment: "",
+              difficulty: "intermediate",
+              rowId: newRowId(),
+              sets,
+              repsRange: reps,
+              missing: true,
+            };
+          });
+          setWorkoutExercises(rows);
+          setBaseline(snapshotOf(initialWorkoutName, initialDescription, rows));
         }
       } catch (e) {
         console.error("Error fetching exercises:", e);
-        setLibrary([]);
+        if (!cancelled) {
+          setLibrary([]);
+          setLibraryError(true);
+        }
       } finally {
-        setLoadingLibrary(false);
+        if (!cancelled) setLoadingLibrary(false);
       }
     };
-    fetchExercises();
-    // Intentionally only runs once on mount; initialExerciseRefs is captured.
+    void fetchExercises();
+    return () => {
+      cancelled = true;
+    };
+    // The saved rows are read once; a reload only refetches the library.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [libraryReloadKey]);
+
+  const dirty = baseline !== null && snapshotOf(workoutName, description, workoutExercises) !== baseline;
+  const guard = useLeaveGuard(dirty && !saving);
+
+  /** Saving an edited workout before its rows are loaded would wipe them, so it waits for the library. */
+  const saveBlocked = isEditing && baseline === null;
 
   const filteredLibrary = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -236,11 +240,13 @@ export function useWorkoutEditor({
     setWorkoutExercises((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const updateExercise = (index: number, field: keyof CreateWorkoutExercise, value: unknown) => {
+  const updateExercise = (index: number, field: "sets" | "repsRange", value: string) => {
     setWorkoutExercises((prev) =>
       prev.map((ex, i) => (i === index ? { ...ex, [field]: value } : ex))
     );
   };
+
+  const setsInvalid = (row: CreateWorkoutExercise) => showSetErrors && parseSets(row.sets) === null;
 
   const onDragStartRow = (index: number) => setDraggedIndex(index);
   const onDragOverRow = (e: React.DragEvent, index: number) => {
@@ -256,16 +262,15 @@ export function useWorkoutEditor({
   };
   const onDragEndRow = () => setDraggedIndex(null);
 
-  const onExerciseInputsBlur = (rowIndex: number) => {
-    queueMicrotask(() => {
-      const el = document.activeElement;
-      if (
-        el instanceof HTMLInputElement &&
-        el.dataset.inputsRow === String(rowIndex)
-      ) {
-        return;
-      }
-      setInputFocusRowIndex((prev) => (prev === rowIndex ? null : prev));
+  /** Moves a row up or down by one (the keyboard alternative to dragging). */
+  const moveRow = (index: number, delta: -1 | 1) => {
+    setWorkoutExercises((prev) => {
+      const to = index + delta;
+      if (to < 0 || to >= prev.length) return prev;
+      const next = [...prev];
+      const [item] = next.splice(index, 1);
+      next.splice(to, 0, item);
+      return next;
     });
   };
 
@@ -284,7 +289,7 @@ export function useWorkoutEditor({
   };
 
   const handleSave = async () => {
-    if (saving) return;
+    if (saving || saveBlocked) return;
     const name = workoutName.trim();
     if (!name) {
       setNameError(true);
@@ -292,6 +297,19 @@ export function useWorkoutEditor({
       return;
     }
     setNameError(false);
+
+    const badSets = workoutExercises.filter((ex) => parseSets(ex.sets) === null);
+    if (badSets.length > 0) {
+      setShowSetErrors(true);
+      toast.error(
+        badSets.length === 1
+          ? copy.setsError(MAX_SETS, badSets[0].name)
+          : copy.setsErrorMany(MAX_SETS, badSets.length)
+      );
+      return;
+    }
+    setShowSetErrors(false);
+
     try {
       setSaving(true);
       const now = Timestamp.now();
@@ -299,20 +317,25 @@ export function useWorkoutEditor({
         exerciseId: exercise.id,
         exerciseName: exercise.name,
         order: idx + 1,
-        targetSets: targetSetsFromForm(exercise.sets),
-        targetReps: exercise.repsRange || "",
+        targetSets: parseSets(exercise.sets) ?? 0,
+        targetReps: exercise.repsRange?.trim() || "",
       }));
-      if (existingWorkoutId) {
+      if (existingWorkoutId && !readOnly) {
         await updateDoc(doc(db, "workouts", existingWorkoutId), {
           name,
+          description: description.trim(),
           exercises: mappedExercises,
           estimatedDuration: mappedExercises.length * 5,
           updatedAt: now,
         });
+        setSavedName(name);
+        setBaseline(snapshotOf(name, description, workoutExercises));
+        toast.success(copy.changesSaved);
+        setSaving(false);
       } else {
-        await addDoc(collection(db, "workouts"), {
+        const ref = await addDoc(collection(db, "workouts"), {
           name,
-          description: "",
+          description: description.trim(),
           // The signed-in coach's uid and claim role: user links are uids (beshaped-backend#29).
           createdBy: uid,
           createdByRole: role,
@@ -322,19 +345,25 @@ export function useWorkoutEditor({
           createdAt: now,
           updatedAt: now,
         });
+        toast.success(readOnly ? copy.copySaved : copy.workoutCreated);
+        guard.allowNavigation();
+        router.push(`/workouts/${ref.id}`);
       }
-      router.push(redirectTo);
     } catch (err) {
       console.error("Error saving workout:", err);
-      toast.error("Failed to save workout. Please try again.");
-    } finally {
+      toast.error(copy.saveFailed);
       setSaving(false);
     }
   };
 
   return {
+    isEditing,
+    readOnly,
+    savedName,
     workoutName,
     setWorkoutName,
+    description,
+    setDescription,
     nameError,
     setNameError,
     workoutNameInputRef,
@@ -343,9 +372,12 @@ export function useWorkoutEditor({
     addFromLibrary,
     removeAt,
     updateExercise,
+    setsInvalid,
 
     library,
     loadingLibrary,
+    libraryError,
+    reloadLibrary: () => setLibraryReloadKey((k) => k + 1),
     filteredLibrary,
     libraryCategoryCounts,
 
@@ -360,12 +392,14 @@ export function useWorkoutEditor({
     onDragOverRow,
     onDragEndRow,
     onDropBuilder,
+    moveRow,
 
-    inputFocusRowIndex,
-    setInputFocusRowIndex,
-    onExerciseInputsBlur,
-
+    dirty,
     saving,
+    saveBlocked,
     handleSave,
+    leaveGuard: guard,
   };
 }
+
+export type WorkoutEditorState = ReturnType<typeof useWorkoutEditor>;

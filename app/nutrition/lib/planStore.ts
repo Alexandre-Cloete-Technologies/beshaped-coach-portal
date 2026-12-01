@@ -1,5 +1,11 @@
 import { Meal, NutritionPlan, newId } from "./foods";
 
+const copyMeal = (m: Meal): Meal => ({
+  ...m,
+  id: newId(),
+  items: m.items.map((it) => ({ ...it, id: newId(), alternatives: it.alternatives?.map((a) => ({ ...a, id: newId() })) })),
+});
+
 // Browser-only storage until the nutrition plan shape is agreed across repos (see /schema-change).
 const PLANS_STORAGE_KEY = "beshaped:nutrition-plans";
 const LEGACY_DRAFT_KEY = "beshaped:nutrition-plan-draft";
@@ -71,9 +77,15 @@ export function savePlan(plan: NutritionPlan & { id?: string }): StoredPlan {
   const saved: StoredPlan = {
     id: existing?.id ?? plan.id ?? newId(),
     name: plan.name.trim() || UNTITLED_PLAN,
-    meals: plan.meals,
+    days: plan.days,
+    // The first day type's meals and targets, for the plan list and anything else that reads these.
+    meals: plan.days?.length ? plan.days[0].meals : plan.meals,
     notes: plan.notes ?? "",
-    goals: plan.goals,
+    goals: plan.days?.length ? plan.days[0].goals : plan.goals,
+    clientMessage: plan.clientMessage,
+    guidelines: plan.guidelines,
+    supplements: plan.supplements,
+    supplementsFromCoach: plan.supplementsFromCoach,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
@@ -94,12 +106,18 @@ export function restorePlan(plan: StoredPlan) {
 export function duplicatePlan(id: string, copySuffix = "copy"): StoredPlan | undefined {
   const source = getPlan(id);
   if (!source) return undefined;
-  const meals: Meal[] = source.meals.map((m) => ({
-    ...m,
-    id: newId(),
-    items: m.items.map((it) => ({ ...it, id: newId() })),
-  }));
-  return savePlan({ name: `${source.name} (${copySuffix})`, meals, notes: source.notes, goals: source.goals });
+  const meals: Meal[] = source.meals.map(copyMeal);
+  return savePlan({
+    name: `${source.name} (${copySuffix})`,
+    days: source.days?.map((d) => ({ ...d, id: newId(), meals: d.meals.map(copyMeal) })),
+    meals,
+    notes: source.notes,
+    goals: source.goals,
+    clientMessage: source.clientMessage,
+    guidelines: source.guidelines?.map((g) => ({ ...g, id: newId() })),
+    supplements: source.supplements?.map((sup) => ({ ...sup, id: newId() })),
+    supplementsFromCoach: source.supplementsFromCoach,
+  });
 }
 
 export function formatUpdated(iso: string, locale: "en" | "af" = "en", justNow = "just now"): string {

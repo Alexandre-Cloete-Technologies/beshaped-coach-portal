@@ -10,7 +10,7 @@ import { buttonVariants } from "@/components/ui/button";
 import NutritionTabs from "./components/NutritionTabs";
 import RowMenu from "./components/RowMenu";
 import Toast, { useToast } from "./components/Toast";
-import { MACRO_META, formatGrams, formatKcal, macrosForMeal, sumMacros } from "./lib/foods";
+import { MACRO_META, formatGrams, formatKcal, macrosForMeal, planDays, sumMacros } from "./lib/foods";
 import { StoredPlan, deletePlan, duplicatePlan, formatUpdated, listPlans, restorePlan } from "./lib/planStore";
 
 const primaryButtonClass =
@@ -20,7 +20,8 @@ const primaryButtonClass =
 export default function NutritionLibrary() {
   const router = useRouter();
   const { locale } = useLocale();
-  const copy = useMessages().nutrition;
+  const t = useMessages();
+  const copy = t.nutrition;
   const [plans, setPlans] = useState<StoredPlan[]>(listPlans);
   const [query, setQuery] = useState("");
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
@@ -29,7 +30,11 @@ export default function NutritionLibrary() {
     const q = query.trim().toLowerCase();
     return plans
       .filter((p) => !q || p.name.toLowerCase().includes(q))
-      .map((p) => ({ plan: p, totals: sumMacros(p.meals.map(macrosForMeal)) }));
+      .map((p) => {
+        // Totals of the first day type (macros column), and each day type's calories for the range.
+        const dayKcal = planDays(p).map((d) => sumMacros(d.meals.map(macrosForMeal)).calories);
+        return { plan: p, totals: sumMacros(p.meals.map(macrosForMeal)), dayKcal, dayCount: dayKcal.length };
+      });
   }, [plans, query]);
 
   const refresh = () => setPlans(listPlans());
@@ -73,8 +78,8 @@ export default function NutritionLibrary() {
         <NutritionTabs />
 
         {plans.length === 0 ? (
-          <div className="flex flex-col items-center rounded-xl border border-dashed border-border bg-card px-6 py-16 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-beshaped-green/10 text-beshaped-dark-green">
+          <div className="flex flex-col items-center px-6 py-16 text-center">
+            <div className="flex h-12 w-12 items-center justify-center text-action">
               <UtensilsCrossed className="h-6 w-6" />
             </div>
             <h2 className="mt-4 text-lg font-semibold text-card-foreground">{copy.noneYet}</h2>
@@ -124,7 +129,7 @@ export default function NutritionLibrary() {
                       </td>
                     </tr>
                   ) : (
-                    rows.map(({ plan, totals }) => (
+                    rows.map(({ plan, totals, dayKcal, dayCount }) => (
                       <tr
                         key={plan.id}
                         onClick={() => router.push(`/nutrition/${plan.id}`)}
@@ -138,10 +143,16 @@ export default function NutritionLibrary() {
                           >
                             {plan.name}
                           </Link>
+                          {dayCount > 1 && (
+                            <p className="text-xs text-muted-foreground">{t.nutritionExtra.dayTypesCount(dayCount)}</p>
+                          )}
                         </td>
                         <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">{plan.meals.length}</td>
                         <td className="px-3 py-3 text-right tabular-nums font-medium text-card-foreground">
-                          {formatKcal(totals.calories, locale)} {copy.kcal}
+                          {dayCount > 1 && Math.round(Math.max(...dayKcal)) !== Math.round(Math.min(...dayKcal))
+                            ? `${formatKcal(Math.min(...dayKcal), locale)}–${formatKcal(Math.max(...dayKcal), locale)}`
+                            : formatKcal(totals.calories, locale)}{" "}
+                          {copy.kcal}
                         </td>
                         <td className="hidden px-3 py-3 md:table-cell">
                           <div className="flex items-center gap-3 text-xs tabular-nums text-muted-foreground">

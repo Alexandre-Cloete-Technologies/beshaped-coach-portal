@@ -91,8 +91,8 @@ export default function SavedMealsLibrary() {
         <NutritionTabs />
 
         {meals.length === 0 ? (
-          <div className="flex flex-col items-center rounded-xl border border-dashed border-border bg-card px-6 py-16 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-beshaped-green/10 text-beshaped-dark-green">
+          <div className="flex flex-col items-center px-6 py-16 text-center">
+            <div className="flex h-12 w-12 items-center justify-center text-action">
               <UtensilsCrossed className="h-6 w-6" />
             </div>
             <h2 className="mt-4 text-lg font-semibold text-card-foreground">{copy.noSavedMeals}</h2>

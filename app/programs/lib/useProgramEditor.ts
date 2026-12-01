@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MUSCLE_GROUP_ORDER, exerciseGroupFromDoc, getCategoryFromMuscle } from "@/lib/exerciseConstants";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { requireServerResult } from "@/lib/firebase/serverResult";
@@ -97,49 +98,9 @@ export interface WorkoutCard {
 
 // === Muscle group helpers ===
 
-export const muscleGroupOrder = [
-  "Chest",
-  "Back",
-  "Shoulders",
-  "Arms",
-  "Legs",
-  "Core",
-  "Full Body",
-  "Cardio",
-  "Other",
-];
-
-const muscleToCategory: Record<string, string> = {
-  // Chest
-  chest: "Chest", pectorals: "Chest", pecs: "Chest", "upper chest": "Chest", "lower chest": "Chest",
-  // Back
-  back: "Back", lats: "Back", "latissimus dorsi": "Back", rhomboids: "Back", traps: "Back", trapezius: "Back", "lower back": "Back", "erector spinae": "Back", "rear delts": "Back", "upper back": "Back", "mid back": "Back",
-  // Shoulders
-  shoulders: "Shoulders", delts: "Shoulders", deltoids: "Shoulders", "front delts": "Shoulders", "side delts": "Shoulders", "lateral delts": "Shoulders", "anterior deltoid": "Shoulders", "posterior deltoid": "Shoulders", "rotator cuff": "Shoulders",
-  // Arms
-  arms: "Arms", biceps: "Arms", triceps: "Arms", forearms: "Arms", brachialis: "Arms", bicep: "Arms", tricep: "Arms", forearm: "Arms", wrists: "Arms",
-  // Legs
-  legs: "Legs", quads: "Legs", quadriceps: "Legs", hamstrings: "Legs", glutes: "Legs", gluteus: "Legs", calves: "Legs", calf: "Legs", "hip flexors": "Legs", adductors: "Legs", abductors: "Legs", thighs: "Legs", "lower body": "Legs",
-  // Core
-  core: "Core", abs: "Core", abdominals: "Core", obliques: "Core", "lower abs": "Core", "upper abs": "Core", "transverse abdominis": "Core", hip: "Core", pelvis: "Core",
-  // Full Body
-  "full body": "Full Body", compound: "Full Body", "total body": "Full Body", "whole body": "Full Body",
-  // Cardio
-  cardio: "Cardio", cardiovascular: "Cardio", heart: "Cardio", conditioning: "Cardio", endurance: "Cardio",
-};
-
-export const getCategoryFromMuscle = (muscle: string): string => {
-  if (!muscle) return "Other";
-  const normalized = muscle.toLowerCase().trim();
-  if (muscleToCategory[normalized]) return muscleToCategory[normalized];
-  for (const [key, category] of Object.entries(muscleToCategory)) {
-    if (normalized.includes(key) || key.includes(normalized)) return category;
-  }
-  for (const category of muscleGroupOrder) {
-    if (normalized.includes(category.toLowerCase())) return category;
-  }
-  return "Other";
-};
+// The shared list and rule (lib/exerciseConstants): includes Neck, same grouping as every other exercise list.
+export const muscleGroupOrder: string[] = [...MUSCLE_GROUP_ORDER];
+export { getCategoryFromMuscle };
 
 // === Save check ===
 
@@ -516,38 +477,10 @@ export function useProgramEditor({
 
         const fetched: EditExercise[] = exercisesSnapshot.docs.map((docSnap) => {
           const data = docSnap.data() as Record<string, unknown>;
-          let rawMuscle: unknown =
-            data.muscleGroup ||
-            data.muscle_group ||
-            data.muscle ||
-            data.muscles ||
-            data.target ||
-            data.bodyPart ||
-            data.primaryMuscle ||
-            data.primary_muscle ||
-            data.musclesInvolved ||
-            data.muscles_involved ||
-            data.muscleGroups ||
-            data.muscle_groups ||
-            data.category ||
-            data.primaryGroup ||
-            "";
-
-          if (Array.isArray(rawMuscle) && rawMuscle.length > 0) {
-            rawMuscle = rawMuscle[0];
-          } else if (rawMuscle && typeof rawMuscle === "object") {
-            const muscleObj = rawMuscle as Record<string, unknown>;
-            rawMuscle =
-              (muscleObj.name as string) ||
-              (muscleObj.title as string) ||
-              (muscleObj.slug as string) ||
-              "";
-          }
-
           return {
             id: docSnap.id,
             name: (data.name as string) || "Unnamed Exercise",
-            muscleGroup: getCategoryFromMuscle(String(rawMuscle)),
+            muscleGroup: exerciseGroupFromDoc(data),
             musclesInvolved: Array.isArray(data.musclesInvolved)
               ? (data.musclesInvolved as string[])
               : Array.isArray(data.primaryMuscles)

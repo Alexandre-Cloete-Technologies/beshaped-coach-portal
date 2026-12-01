@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
-import { FOODS, Food, MacroKey, foodMacroTags, foodName, formatGrams, formatKcal } from "../lib/foods";
+import { Food, MacroKey, allFoods, foodMacroTags, foodName, formatGrams, formatKcal } from "../lib/foods";
+import { useCustomFoods } from "../lib/useCustomFoods";
+import CustomFoodDialog from "./CustomFoodDialog";
 
 interface FoodPickerProps {
   onSelect: (food: Food) => void;
@@ -20,10 +22,15 @@ export default function FoodPicker({ onSelect, onClose }: FoodPickerProps) {
   const { locale } = useLocale();
   const t = useMessages();
   const copy = t.nutrition;
+  const extra = t.nutritionExtra;
+  const customFoods = useCustomFoods();
+  const [creating, setCreating] = useState(false);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return FOODS.filter((f) => {
+    // customFoods only re-runs this when the coach's foods change; allFoods() reads them.
+    void customFoods;
+    return allFoods().filter((f) => {
       const matchesQuery =
         !q ||
         [f.name, f.nameAf, f.category, t.foodCategory[f.category]].some((value) =>
@@ -33,7 +40,7 @@ export default function FoodPicker({ onSelect, onClose }: FoodPickerProps) {
         selectedMacros.size === 0 || foodMacroTags(f).some((tag) => selectedMacros.has(tag));
       return matchesQuery && matchesMacros;
     });
-  }, [query, selectedMacros, t]);
+  }, [query, selectedMacros, t, customFoods]);
 
   const toggleMacro = (key: MacroKey) => {
     setSelectedMacros((prev) => {
@@ -148,7 +155,14 @@ export default function FoodPicker({ onSelect, onClose }: FoodPickerProps) {
               }`}
             >
               <div className="min-w-0">
-                <p className="truncate font-medium">{foodName(food, locale)}</p>
+                <p className="flex items-center gap-2 truncate font-medium">
+                  <span className="truncate">{foodName(food, locale)}</span>
+                  {food.custom && (
+                    <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      {extra.customBadge}
+                    </span>
+                  )}
+                </p>
                 <p className="text-xs text-muted-foreground">{t.foodCategory[food.category]}</p>
               </div>
               <div className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
@@ -167,6 +181,30 @@ export default function FoodPicker({ onSelect, onClose }: FoodPickerProps) {
           ))
         )}
       </ul>
+
+      <div className="border-t border-border p-1">
+        <button
+          type="button"
+          onClick={() => setCreating(true)}
+          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-beshaped-dark-green transition-colors hover:bg-beshaped-green/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Plus className="h-4 w-4" />
+          {extra.newFood}
+          {query.trim() && <span className="truncate font-normal text-muted-foreground">“{query.trim()}”</span>}
+        </button>
+      </div>
+
+      {/* Inside the picker, so clicking in the dialog doesn't count as clicking outside and close it. */}
+      {creating && (
+        <CustomFoodDialog
+          initialName={query.trim()}
+          onClose={() => setCreating(false)}
+          onSaved={(food) => {
+            setCreating(false);
+            onSelect(food);
+          }}
+        />
+      )}
     </div>
   );
 }

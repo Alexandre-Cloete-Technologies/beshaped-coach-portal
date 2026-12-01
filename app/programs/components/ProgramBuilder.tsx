@@ -1124,7 +1124,7 @@ export default function ProgramBuilder({
                 value={program.name}
                 onChange={(e) => setProgramName(e.target.value)}
                 placeholder="Untitled program"
-                className="w-full max-w-3xl bg-transparent py-0.5 text-3xl font-semibold tracking-tight text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+                className="w-full max-w-3xl bg-transparent py-0.5 text-4xl font-normal tracking-tight text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
               />
               <p className="mt-1 text-sm text-muted-foreground">
                 {totalDuration} {totalDuration === 1 ? "week" : "weeks"} · {program.phases.length}{" "}

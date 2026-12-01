@@ -1,16 +1,15 @@
 "use client";
 
-import { Search, Edit, Trash2, Dumbbell, X } from "lucide-react";
+import { Search, Edit, Trash2, Plus } from "lucide-react";
 import Sidebar from "../components/Sidebar";
 import PageHeader from "../components/PageHeader";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import Link from "next/link";
 import { useEffect, useState, useMemo } from "react";
-import { collection, getDocs, addDoc, serverTimestamp, doc, updateDoc, deleteDoc } from "firebase/firestore";
+import { collection, getDocs, doc, deleteDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { requireServerResult } from "@/lib/firebase/serverResult";
-import ExerciseEditModal, { ExerciseEditValues } from "../components/ExerciseEditModal";
-import AnatomyGifPicker from "../components/AnatomyGifPicker";
+import { MUSCLE_GROUP_ORDER, exerciseGroupFromDoc } from "@/lib/exerciseConstants";
 
 import { useToast } from "@/lib/toast";
 interface Exercise {
@@ -28,245 +27,12 @@ interface Exercise {
   createdAt?: Date;
 }
 
-interface ExerciseFormData {
-  name: string;
-  description: string;
-  instructions: {
-    setup: string;
-    posture: string;
-    execution: string;
-    breathing: string;
-    control: string;
-  };
-  videoUrl: string;
-  anatomyExerciseWalkthrough: string;
-  thumbnailUrl: string;
-  anatomicalIllustration: string;
-  musclesInvolved: string[];
-  secondaryMuscles: string[];
-  equipment: string;
-  category: string;
-  tips: string[];
-}
-
-const emptyFormData: ExerciseFormData = {
-  name: "",
-  description: "",
-  instructions: {
-    setup: "",
-    posture: "",
-    execution: "",
-    breathing: "",
-    control: "",
-  },
-  videoUrl: "",
-  anatomyExerciseWalkthrough: "",
-  thumbnailUrl: "",
-  anatomicalIllustration: "",
-  musclesInvolved: [],
-  secondaryMuscles: [],
-  equipment: "",
-  category: "",
-  tips: [],
-};
-
-const equipmentOptions = [
-  "Barbell", "Dumbbells", "Cable Machine", "Machine", "Bodyweight", 
-  "Kettlebell", "Resistance Bands", "Medicine Ball", "Pull-up Bar", "Bench", "Other"
-];
-
-
-const muscleCategoryDetails: Array<{ category: string; muscles: string[] }> = [
-  { category: "Chest", muscles: ["Upper chest", "Chest"] },
-  { category: "Back", muscles: ["Back","Traps", "Upper back", "Mid back", "Lats", "Erectors" ] },
-  { category: "Shoulders", muscles: ["Front delts", "Side delts", "Rear delts"] },
-  { category: "Arms", muscles: ["Biceps", "Triceps", "Forearms"] },
-  { category: "Core", muscles: ["Abs"] },
-  { category: "Cardio", muscles: ["Cardio"] },
-  { category: "Legs", muscles: ["Quads", "Hamstrings", "Calves", "Glutes"] },
-  { category: "Neck", muscles: ["Neck"] },
-];
-
-// Define muscle group order and icons
-const muscleGroupOrder = [
-  "Chest",
-  "Back", 
-  "Shoulders",
-  "Arms",
-  "Legs",
-  "Core",
-  "Full Body",
-  "Cardio",
-  "Neck",
-  "Other"
-];
+// The shared muscle groups and grouping rule (lib/exerciseConstants).
+const muscleGroupOrder: string[] = [...MUSCLE_GROUP_ORDER];
 
 function getDisplayGroup(ex: Exercise): string {
   return muscleGroupOrder.includes(ex.muscleGroup) ? ex.muscleGroup : "Other";
 }
-
-// Map specific muscles to broader categories
-const muscleToCategory: Record<string, string> = {
-  // Chest
-  "chest": "Chest",
-  "pectorals": "Chest",
-  "pecs": "Chest",
-  "upper chest": "Chest",
-  "lower chest": "Chest",
-  
-  // Back
-  "back": "Back",
-  "lats": "Back",
-  "latissimus dorsi": "Back",
-  "rhomboids": "Back",
-  "traps": "Back",
-  "trapezius": "Back",
-  "lower back": "Back",
-  "erector spinae": "Back",
-  "erectors": "Back",
-  "rear delts": "Back",
-  "upper back": "Back",
-  "mid back": "Back",
-  
-  // Shoulders
-  "shoulders": "Shoulders",
-  "delts": "Shoulders",
-  "deltoids": "Shoulders",
-  "front delts": "Shoulders",
-  "side delts": "Shoulders",
-  "lateral delts": "Shoulders",
-  "anterior deltoid": "Shoulders",
-  "posterior deltoid": "Shoulders",
-  "rotator cuff": "Shoulders",
-  
-  // Arms
-  "arms": "Arms",
-  "biceps": "Arms",
-  "triceps": "Arms",
-  "forearms": "Arms",
-  "brachialis": "Arms",
-  "bicep": "Arms",
-  "tricep": "Arms",
-  "forearm": "Arms",
-  "wrists": "Arms",
-  
-  // Legs
-  "legs": "Legs",
-  "quads": "Legs",
-  "quadriceps": "Legs",
-  "hamstrings": "Legs",
-  "glutes": "Legs",
-  "gluteus": "Legs",
-  "calves": "Legs",
-  "calf": "Legs",
-  "hip flexors": "Legs",
-  "adductors": "Legs",
-  "abductors": "Legs",
-  "thighs": "Legs",
-  "lower body": "Legs",
-  
-  // Core
-  "core": "Core",
-  "abs": "Core",
-  "abdominals": "Core",
-  "obliques": "Core",
-  "lower abs": "Core",
-  "upper abs": "Core",
-  "transverse abdominis": "Core",
-  "hip": "Core",
-  "pelvis": "Core",
-  
-  // Full Body
-  "full body": "Full Body",
-  "compound": "Full Body",
-  "total body": "Full Body",
-  "whole body": "Full Body",
-  
-  // Cardio
-  "cardio": "Cardio",
-  "cardiovascular": "Cardio",
-  "heart": "Cardio",
-  "conditioning": "Cardio",
-  "endurance": "Cardio",
-
-  // Neck
-  "neck": "Neck",
-  "cervical": "Neck",
-};
-
-// Function to get category from muscle name
-const getCategoryFromMuscle = (muscle: string): string => {
-  if (!muscle) return "Other";
-  
-  const normalized = muscle.toLowerCase().trim();
-  
-  // Direct match
-  if (muscleToCategory[normalized]) {
-    return muscleToCategory[normalized];
-  }
-  
-  // Check if any key is contained in the muscle string
-  for (const [key, category] of Object.entries(muscleToCategory)) {
-    if (normalized.includes(key) || key.includes(normalized)) {
-      return category;
-    }
-  }
-  
-  // Check if muscle string contains any category name directly
-  for (const category of muscleGroupOrder) {
-    if (normalized.includes(category.toLowerCase())) {
-      return category;
-    }
-  }
-  
-  return "Other";
-};
-
-function normalizeMuscleish(value: unknown): string {
-  if (value == null) return "";
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (Array.isArray(value) && value.length > 0) {
-    return normalizeMuscleish(value[0]);
-  }
-  if (typeof value === "object") {
-    const o = value as Record<string, unknown>;
-    const n = o.name ?? o.title ?? o.slug ?? o.label;
-    if (typeof n === "string" && n) return n;
-    if (typeof o.toString === "function") {
-      const s = (o as { toString: () => string }).toString();
-      if (s && s !== "[object Object]") return s;
-    }
-  }
-  return "";
-}
-
-const MUSCLE_FIELD_KEYS = [
-  "musclesInvolved",
-  "primaryMuscles",
-  "secondaryMuscles",
-  "muscleGroup",
-  "muscle_group",
-  "muscle",
-  "muscles",
-  "target",
-  "bodyPart",
-  "primaryMuscle",
-  "primary_muscle",
-  "muscles_involved",
-  "muscleGroups",
-  "muscle_groups",
-  "category",
-  "primaryGroup",
-] as const;
-
-const getRawMuscleFromExerciseData = (data: Record<string, unknown>): string => {
-  for (const key of MUSCLE_FIELD_KEYS) {
-    const s = normalizeMuscleish(data[key]);
-    if (s) return s;
-  }
-  return "";
-};
 
 export default function ExercisesPage() {
   const toast = useToast();
@@ -277,16 +43,6 @@ export default function ExercisesPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategories, setSelectedCategories] = useState<Set<string>>(() => new Set());
-
-  // Add exercise modal state
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [formData, setFormData] = useState<ExerciseFormData>(emptyFormData);
-  const [saving, setSaving] = useState(false);
-
-  // Edit exercise modal state
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [editingExercise, setEditingExercise] = useState<Exercise | null>(null);
-  const [updating, setUpdating] = useState(false);
 
   // Delete exercise modal state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -304,14 +60,9 @@ export default function ExercisesPage() {
         
         const fetchedExercises: Exercise[] = exercisesSnapshot.docs.map((doc) => {
           const data = doc.data();
-          const rawMuscle = getRawMuscleFromExerciseData(data as Record<string, unknown>);
-          
-          // Use helper to categorize specific muscles (e.g. "Biceps" -> "Arms")
-          const muscleCategory = getCategoryFromMuscle(String(rawMuscle));
-          
-          // Log for debugging (helpful to see what fields are available)
-          // console.log("Exercise:", data.name, "Raw Muscle:", rawMuscle, "Category:", muscleCategory);
-          
+          // One rule for every exercise list, e.g. "Biceps" -> "Arms" (lib/exerciseConstants).
+          const muscleCategory = exerciseGroupFromDoc(data as Record<string, unknown>);
+
           return {
             id: doc.id,
             name: data.name || "Unnamed Exercise",
@@ -341,14 +92,6 @@ export default function ExercisesPage() {
     fetchExercises();
   }, [reloadKey]);
 
-  const exerciseCategoryCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const ex of exercises) {
-      const g = getDisplayGroup(ex);
-      counts[g] = (counts[g] ?? 0) + 1;
-    }
-    return counts;
-  }, [exercises]);
 
   // Group exercises by muscle group (search + category filter match workout editor)
   const groupedExercises = useMemo(() => {
@@ -393,45 +136,6 @@ export default function ExercisesPage() {
   };
 
 
-  // Form handlers
-  const handleInputChange = (field: keyof ExerciseFormData, value: string | string[]) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
-  };
-
-
-  /** One click cycles a muscle: not used → primary → secondary → not used. A muscle is never both. */
-  const cycleMuscle = (muscle: string) => {
-    setFormData((prev) => {
-      if (prev.musclesInvolved.includes(muscle)) {
-        return {
-          ...prev,
-          musclesInvolved: prev.musclesInvolved.filter((m) => m !== muscle),
-          secondaryMuscles: [...prev.secondaryMuscles, muscle],
-        };
-      }
-      if (prev.secondaryMuscles.includes(muscle)) {
-        return { ...prev, secondaryMuscles: prev.secondaryMuscles.filter((m) => m !== muscle) };
-      }
-      return { ...prev, musclesInvolved: [...prev.musclesInvolved, muscle] };
-    });
-  };
-
-  const closeModal = () => {
-    setShowAddModal(false);
-    setFormData(emptyFormData);
-  };
-
-  const openEditModal = (exercise: Exercise) => {
-    setEditingExercise(exercise);
-    setShowEditModal(true);
-  };
-
-  const closeEditModal = () => {
-    setShowEditModal(false);
-    setEditingExercise(null);
-    setUpdating(false);
-  };
-
   const openDeleteModal = (exercise: Exercise) => {
     setDeletingExercise(exercise);
     setShowDeleteModal(true);
@@ -456,97 +160,6 @@ export default function ExercisesPage() {
       toast.error("Failed to delete exercise. Please try again.");
     } finally {
       setDeleting(false);
-    }
-  };
-
-  const handleUpdateExercise = async (values: ExerciseEditValues) => {
-    if (!editingExercise) return;
-
-    try {
-      setUpdating(true);
-      const exerciseRef = doc(db, "exercises", editingExercise.id);
-      await updateDoc(exerciseRef, {
-        name: values.name.trim(),
-        description: values.description.trim() || null,
-        equipment: values.equipment || "None",
-        difficulty: values.difficulty,
-        videoUrl: values.videoUrl.trim() || null,
-        anatomyExerciseWalkthrough: values.anatomyExerciseWalkthrough?.trim() || null,
-        muscleGroup: values.muscleGroup,
-        musclesInvolved: values.musclesInvolved,
-        secondaryMuscles: values.secondaryMuscles,
-        updatedAt: serverTimestamp(),
-      });
-
-      setExercises((prev) =>
-        prev.map((ex) =>
-          ex.id === editingExercise.id
-            ? {
-                ...ex,
-                name: values.name.trim(),
-                description: values.description.trim() || ex.description,
-                equipment: values.equipment || "None",
-                difficulty: values.difficulty,
-                videoUrl: values.videoUrl.trim() || undefined,
-                anatomyExerciseWalkthrough: values.anatomyExerciseWalkthrough?.trim() || undefined,
-                muscleGroup: values.muscleGroup,
-                musclesInvolved: values.musclesInvolved,
-                secondaryMuscles: values.secondaryMuscles,
-              }
-            : ex
-        )
-      );
-
-      closeEditModal();
-    } catch (error) {
-      console.error("Error updating exercise:", error);
-      toast.error("Failed to update exercise. Please try again.");
-      setUpdating(false);
-    }
-  };
-
-  const handleSaveExercise = async () => {
-    if (!formData.name.trim()) {
-      toast.error("Please enter an exercise name");
-      return;
-    }
-    
-    try {
-      setSaving(true);
-      await addDoc(collection(db, "exercises"), {
-        ...formData,
-        createdAt: serverTimestamp(),
-        createdBy: "coach",
-      });
-      
-      // Refresh exercises list
-      const exercisesSnapshot = await getDocs(collection(db, "exercises"));
-      const fetchedExercises: Exercise[] = exercisesSnapshot.docs.map((doc) => {
-        const data = doc.data();
-        const rawMuscle = getRawMuscleFromExerciseData(data as Record<string, unknown>);
-        const muscleCategory = getCategoryFromMuscle(String(rawMuscle));
-        return {
-          id: doc.id,
-          name: data.name || "Unnamed Exercise",
-          muscleGroup: muscleCategory,
-          musclesInvolved: Array.isArray(data.musclesInvolved) ? data.musclesInvolved : (Array.isArray(data.primaryMuscles) ? data.primaryMuscles : []),
-          secondaryMuscles: Array.isArray(data.secondaryMuscles) ? data.secondaryMuscles : [],
-          equipment: data.equipment || "None",
-          difficulty: data.difficulty || "intermediate",
-          description: data.description,
-          instructions: data.instructions,
-          videoUrl: data.videoUrl,
-          anatomyExerciseWalkthrough: data.anatomyExerciseWalkthrough || data.anatomyVideoUrl,
-          createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : undefined,
-        };
-      });
-      setExercises(fetchedExercises);
-      closeModal();
-    } catch (error) {
-      console.error("Error saving exercise:", error);
-      toast.error("Failed to save exercise. Please try again.");
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -577,7 +190,16 @@ export default function ExercisesPage() {
 
       <main className="ml-[220px] min-h-screen">
         <div className="p-8">
-          <PageHeader title="Exercises" description={`${totalExercises} exercises in your library`} />
+          <PageHeader
+            title="Exercises"
+            description={`${totalExercises} exercises in your library`}
+            actions={
+              <Link href="/exercises/new" className={buttonVariants()}>
+                <Plus />
+                Add exercise
+              </Link>
+            }
+          />
 
           {/* Toolbar */}
           <div className="bg-card p-4 rounded-xl shadow-sm border border-border mb-6 flex flex-col gap-0">
@@ -593,62 +215,32 @@ export default function ExercisesPage() {
                   placeholder="Search exercises by name, muscle, or equipment..."
                 />
               </div>
-
-              <div className="flex items-center gap-3 shrink-0 w-full md:w-auto justify-end">
-                {/* Add Button */}
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(true)}
-                  className="flex items-center gap-2 bg-action hover:bg-action-hover text-white px-5 py-2.5 rounded-lg text-sm font-medium shadow-sm transition-colors"
-                >
-                  Add Exercise
-                </button>
-              </div>
             </div>
             <div
               className="mt-3 flex flex-wrap gap-1"
               role="group"
               aria-label="Filter by muscle group"
             >
-              {(() => {
-                const allActive = selectedCategories.size === 0;
-                return (
-                  <button
-                    key="all"
-                    type="button"
-                    onClick={() => setSelectedCategories(new Set())}
-                    aria-pressed={allActive}
-                    className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                      allActive
-                        ? "border-primary bg-beshaped-green text-primary-foreground"
-                        : "border-border bg-muted/50 text-foreground hover:bg-muted hover:border-foreground/20"
-                    }`}
-                  >
-                    All
-                    <span className="ml-1 tabular-nums opacity-70">({exercises.length})</span>
-                  </button>
-                );
-              })()}
-              {muscleGroupOrder.map((cat) => {
-                const isActive = selectedCategories.has(cat);
-                const count = exerciseCategoryCounts[cat] ?? 0;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => toggleCategory(cat)}
-                    aria-pressed={isActive}
-                    className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                      isActive
-                        ? "border-primary bg-beshaped-green text-primary-foreground"
-                        : "border-border bg-muted/50 text-foreground hover:bg-muted hover:border-foreground/20"
-                    }`}
-                  >
-                    {cat}
-                    <span className="ml-1 tabular-nums opacity-70">({count})</span>
-                  </button>
-                );
-              })}
+              {/* Same filter buttons as the workout builder's library: dark green when on, no counts. */}
+              {[{ key: "all", label: "All", active: selectedCategories.size === 0 }, ...muscleGroupOrder.map((cat) => ({
+                key: cat,
+                label: cat,
+                active: selectedCategories.has(cat),
+              }))].map((chip) => (
+                <button
+                  key={chip.key}
+                  type="button"
+                  onClick={() => (chip.key === "all" ? setSelectedCategories(new Set()) : toggleCategory(chip.key))}
+                  aria-pressed={chip.active}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    chip.active
+                      ? "border-action bg-action text-white"
+                      : "border-border bg-muted/50 text-foreground hover:border-foreground/20 hover:bg-muted"
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -659,7 +251,7 @@ export default function ExercisesPage() {
                 Found {filteredTotal} exercise{filteredTotal !== 1 ? "s" : ""}
                 {searchQuery.trim() ? ` matching "${searchQuery}"` : ""}
                 {selectedCategories.size > 0
-                  ? `${searchQuery.trim() ? " · " : ""}in ${Array.from(selectedCategories).join(", ")}`
+                  ? `${searchQuery.trim() ? " · " : " "}in ${Array.from(selectedCategories).join(", ")}`
                   : ""}
               </span>
               <button
@@ -698,13 +290,10 @@ export default function ExercisesPage() {
               <p className="mt-1 text-sm text-muted-foreground">
                 Add your first exercise to start building workouts and programs.
               </p>
-              <button
-                type="button"
-                onClick={() => setShowAddModal(true)}
-                className="mt-4 h-9 px-4 rounded-lg bg-action text-white text-sm font-medium hover:bg-action-hover transition-colors"
-              >
+              <Link href="/exercises/new" className={buttonVariants({ className: "mt-4" })}>
+                <Plus />
                 Add exercise
-              </button>
+              </Link>
             </div>
           ) : (
             filteredTotal > 0 && (
@@ -739,10 +328,7 @@ export default function ExercisesPage() {
                           className="border-b border-border last:border-0 hover:bg-muted/40 transition-colors"
                         >
                           <td className="py-3 px-4">
-                            <Link href={`/exercises/${exercise.id}`} className="flex items-center gap-2.5">
-                              <div className="w-8 h-8 shrink-0 rounded-full bg-primary/10 flex items-center justify-center text-primary">
-                                <Dumbbell className="w-4 h-4" />
-                              </div>
+                            <Link href={`/exercises/${exercise.id}`} className="block">
                               <div className="min-w-0">
                                 <p className="text-sm font-medium text-card-foreground truncate">{exercise.name}</p>
                                 {muscles && <p className="text-xs text-muted-foreground truncate">{muscles}</p>}
@@ -763,15 +349,14 @@ export default function ExercisesPage() {
                           </td>
                           <td className="py-3 px-4 text-right">
                             <div className="flex items-center justify-end gap-1">
-                              <button
-                                type="button"
-                                onClick={() => openEditModal(exercise)}
+                              <Link
+                                href={`/exercises/${exercise.id}`}
                                 className="p-2 rounded-lg text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
                                 title="Edit"
                                 aria-label={`Edit ${exercise.name}`}
                               >
                                 <Edit className="w-4 h-4" />
-                              </button>
+                              </Link>
                               <button
                                 type="button"
                                 onClick={() => openDeleteModal(exercise)}
@@ -819,165 +404,6 @@ export default function ExercisesPage() {
         </div>
       </main>
 
-      {/* Add Exercise Modal */}
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div className="bg-card rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden border border-border max-h-[90vh] flex flex-col">
-            {/* Header */}
-            <div className="flex items-start justify-between px-6 py-4 border-b border-border">
-              <div>
-                <h2 className="text-lg font-semibold text-card-foreground">Add exercise</h2>
-                <p className="text-sm text-muted-foreground mt-0.5">Only the name is required. You can add the rest later.</p>
-              </div>
-              <button
-                type="button"
-                onClick={closeModal}
-                aria-label="Close"
-                className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-accent transition-colors"
-              >
-                <X className="w-4 h-4 text-muted-foreground" />
-              </button>
-            </div>
-
-            {/* Form Body: three sections, most important first */}
-            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
-              {/* Basics */}
-              <section className="space-y-4">
-                <h3 className="text-sm font-semibold text-card-foreground">Basics</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-[2fr_1fr] gap-4">
-                  <div>
-                    <label htmlFor="new-exercise-name" className="block text-xs font-medium text-card-foreground mb-1.5">
-                      Name <span className="text-muted-foreground">(required)</span>
-                    </label>
-                    <input
-                      id="new-exercise-name"
-                      type="text"
-                      autoFocus
-                      value={formData.name}
-                      onChange={(e) => handleInputChange("name", e.target.value)}
-                      className="w-full h-10 px-3 rounded-lg border border-border bg-card text-sm text-card-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all"
-                      placeholder="e.g. Barbell Bench Press"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="new-exercise-equipment" className="block text-xs font-medium text-card-foreground mb-1.5">
-                      Equipment
-                    </label>
-                    <select
-                      id="new-exercise-equipment"
-                      value={formData.equipment}
-                      onChange={(e) => handleInputChange("equipment", e.target.value)}
-                      className="w-full h-10 px-3 rounded-lg border border-border bg-card text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all"
-                    >
-                      <option value="">Select equipment</option>
-                      {equipmentOptions.map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label htmlFor="new-exercise-description" className="block text-xs font-medium text-card-foreground mb-1.5">
-                    Description
-                  </label>
-                  <textarea
-                    id="new-exercise-description"
-                    value={formData.description}
-                    onChange={(e) => handleInputChange("description", e.target.value)}
-                    className="w-full h-20 px-3 py-2 rounded-lg border border-border bg-card text-sm text-card-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all resize-none"
-                    placeholder="Brief description of the exercise…"
-                  />
-                </div>
-              </section>
-
-              {/* Muscles: one list; a click cycles not used → primary → secondary */}
-              <section className="space-y-3 border-t border-border pt-5">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-card-foreground">Muscles worked</h3>
-                  <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-2.5 w-2.5 rounded-[3px] bg-action" aria-hidden />
-                      Primary
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-2.5 w-2.5 rounded-[3px] border border-beshaped-dark-green bg-beshaped-green/15" aria-hidden />
-                      Secondary
-                    </span>
-                    <span>Click once for primary, twice for secondary.</span>
-                  </div>
-                </div>
-                <div className="divide-y divide-border rounded-lg border border-border">
-                  {muscleCategoryDetails.map(({ category, muscles }) => (
-                    <div key={category} className="flex items-start gap-3 px-3 py-2">
-                      <p className="w-20 shrink-0 pt-1 text-sm font-medium text-card-foreground">{category}</p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {muscles.map((muscle) => {
-                          const role = formData.musclesInvolved.includes(muscle)
-                            ? "primary"
-                            : formData.secondaryMuscles.includes(muscle)
-                              ? "secondary"
-                              : null;
-                          return (
-                            <button
-                              key={`${category}-${muscle}`}
-                              type="button"
-                              onClick={() => cycleMuscle(muscle)}
-                              aria-label={`${muscle}: ${role ?? "not used"}`}
-                              className={`px-3 py-1 rounded-sm border text-xs transition-colors ${
-                                role === "primary"
-                                  ? "border-action bg-action text-white"
-                                  : role === "secondary"
-                                    ? "border-beshaped-dark-green bg-beshaped-green/15 text-beshaped-dark-green dark:text-beshaped-green"
-                                    : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
-                              }`}
-                            >
-                              {muscle}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-
-              {/* Media */}
-              <section className="space-y-4 border-t border-border pt-5">
-                <h3 className="text-sm font-semibold text-card-foreground">Media</h3>
-                <div>
-                  <label htmlFor="new-exercise-video" className="block text-xs font-medium text-card-foreground mb-1.5">
-                    Video URL
-                  </label>
-                  <input
-                    id="new-exercise-video"
-                    type="url"
-                    value={formData.videoUrl}
-                    onChange={(e) => handleInputChange("videoUrl", e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-border bg-card text-sm text-card-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all"
-                    placeholder="https://…"
-                  />
-                </div>
-                <AnatomyGifPicker
-                  value={formData.anatomyExerciseWalkthrough}
-                  onChange={(url) => handleInputChange("anatomyExerciseWalkthrough", url)}
-                  label="Anatomy walkthrough"
-                />
-              </section>
-            </div>
-
-            {/* Footer */}
-            <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-border">
-              <Button variant="outline" onClick={closeModal}>
-                Cancel
-              </Button>
-              <Button onClick={handleSaveExercise} disabled={saving || !formData.name.trim()}>
-                {saving ? "Saving…" : "Save exercise"}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Delete Confirmation Modal */}
       {showDeleteModal && deletingExercise && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
@@ -1017,15 +443,6 @@ export default function ExercisesPage() {
         </div>
       )}
 
-      {/* Edit Exercise Modal */}
-      <ExerciseEditModal
-        isOpen={showEditModal}
-        exercise={editingExercise}
-        muscleCategoryDetails={muscleCategoryDetails}
-        saving={updating}
-        onClose={closeEditModal}
-        onSave={handleUpdateExercise}
-      />
     </div>
   );
 }
