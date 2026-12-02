@@ -1,6 +1,6 @@
 "use client";
 
-import {  Search, UserPlus, Edit, Trash2, AlertTriangle } from "lucide-react";
+import { Search, Edit, Trash2, AlertTriangle } from "lucide-react";
 import Sidebar from "../components/Sidebar";
 import Pagination from "../components/Pagination";
 import AddClientModal from "../components/AddClientModal";
@@ -112,69 +112,73 @@ export default function ClientsPage() {
   const [clientToDelete, setClientToDelete] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const fetchUsers = async () => {
-    try {
-      setLoading(true);
-      // Only this coach's clients (all clients for an admin)
-      const clientDocs = await fetchScopedClients({ uid, role });
+  // `loading` starts true for the first load; refreshes after an edit keep the list on screen instead of
+  // flashing the spinner. State is only set in the promise's callbacks, never synchronously in the effect.
+  const fetchUsers = () =>
+    loadClientList()
+      .then((fetchedUsers) => {
+        for (const c of fetchedUsers) {
+          if (c.photo) setClientProfilePhotoUrl(c.id, c.photo);
+        }
+        setClients(fetchedUsers);
+        setError(null);
+      })
+      .catch((err) => {
+        console.error("Error fetching users:", err);
+        setError("Failed to load users from database");
+      })
+      .finally(() => setLoading(false));
+
+  const loadClientList = async (): Promise<ClientListItem[]> => {
+    // Only this coach's clients (all clients for an admin)
+    const clientDocs = await fetchScopedClients({ uid, role });
+    
+    const fetchedUsers = await Promise.all(clientDocs.map(async (doc) => {
+      const data = doc.data();
       
-      const fetchedUsers = await Promise.all(clientDocs.map(async (doc) => {
-        const data = doc.data();
-        
-        // Generate avatar gradient based on user ID
-        const gradients = [
-          "bg-gradient-to-br from-rose-400 to-pink-600",
-          "bg-gradient-to-br from-purple-400 to-purple-600",
-          "bg-gradient-to-br from-emerald-400 to-teal-600",
-          "bg-gradient-to-br from-amber-400 to-orange-600",
-          "bg-gradient-to-br from-blue-400 to-indigo-600",
-        ];
-        const gradientIndex = doc.id.charCodeAt(0) % gradients.length;
-        
-        // Resolve current program name if it's a reference
-        let programName = "No Program";
-        if (data.currentProgram) {
-          if (typeof data.currentProgram === 'string') {
-            programName = data.currentProgram;
-          } else if (typeof data.currentProgram === 'object' && data.currentProgram.path) {
-            // It's a reference
-            try {
-              const programDoc = await getDoc(data.currentProgram);
-              if (programDoc.exists()) {
-                const programData = programDoc.data() as ProgramDoc;
-                programName = programData.name || programData.programName || "Unknown Program";
-              }
-            } catch (err) {
-              console.error("Error fetching program name:", err);
+      // Generate avatar gradient based on user ID
+      const gradients = [
+        "bg-gradient-to-br from-rose-400 to-pink-600",
+        "bg-gradient-to-br from-purple-400 to-purple-600",
+        "bg-gradient-to-br from-emerald-400 to-teal-600",
+        "bg-gradient-to-br from-amber-400 to-orange-600",
+        "bg-gradient-to-br from-blue-400 to-indigo-600",
+      ];
+      const gradientIndex = doc.id.charCodeAt(0) % gradients.length;
+      
+      // Resolve current program name if it's a reference
+      let programName = "No Program";
+      if (data.currentProgram) {
+        if (typeof data.currentProgram === 'string') {
+          programName = data.currentProgram;
+        } else if (typeof data.currentProgram === 'object' && data.currentProgram.path) {
+          // It's a reference
+          try {
+            const programDoc = await getDoc(data.currentProgram);
+            if (programDoc.exists()) {
+              const programData = programDoc.data() as ProgramDoc;
+              programName = programData.name || programData.programName || "Unknown Program";
             }
+          } catch (err) {
+            console.error("Error fetching program name:", err);
           }
         }
-
-        return {
-          id: doc.id,
-          name: data.displayName || data.username || "Unknown User",
-          email: data.email || "No email",
-          photo: profilePhotoUrl(data.profilePhoto),
-          avatarGradient: gradients[gradientIndex],
-          status: "Active" as const, // Default for now
-          currentProgram: programName,
-          programProgress: 0,
-          lastActive: "Recently",
-          engagement: "Medium",
-        } satisfies ClientListItem;
-      }));
-
-      for (const c of fetchedUsers) {
-        if (c.photo) setClientProfilePhotoUrl(c.id, c.photo);
       }
-      setClients(fetchedUsers);
-      setError(null);
-    } catch (err) {
-      console.error("Error fetching users:", err);
-      setError("Failed to load users from database");
-    } finally {
-      setLoading(false);
-    }
+
+      return {
+        id: doc.id,
+        name: data.displayName || data.username || "Unknown User",
+        email: data.email || "No email",
+        photo: profilePhotoUrl(data.profilePhoto),
+        avatarGradient: gradients[gradientIndex],
+        status: "Active" as const, // Default for now
+        currentProgram: programName,
+        programProgress: 0,
+        lastActive: "Recently",
+        engagement: "Medium",
+      } satisfies ClientListItem;
+    }));
+    return fetchedUsers;
   };
 
   useEffect(() => {

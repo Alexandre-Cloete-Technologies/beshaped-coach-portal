@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 
 export type ProgramBuilderFooterBarProps = {
   saving: boolean;
@@ -30,6 +31,7 @@ export function ProgramBuilderFooterBar({
   onRevertToLastLoaded,
   onClearAll,
 }: ProgramBuilderFooterBarProps) {
+  const copy = useMessages().programs;
   return (
     <div className={barWrapClass}>
       <div className={innerClass}>
@@ -40,7 +42,7 @@ export function ProgramBuilderFooterBar({
             disabled={saving}
             className="text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-900/20"
           >
-            Clear all
+            {copy.clearAll}
           </Button>
         )}
         <div className="ml-auto flex items-center gap-3">
@@ -52,11 +54,11 @@ export function ProgramBuilderFooterBar({
           )}
           {onRevertToLastLoaded != null && (
             <Button variant="ghost" onClick={onRevertToLastLoaded} disabled={saving}>
-              Reset
+              {copy.reset}
             </Button>
           )}
           <Button onClick={onSave} disabled={saving}>
-            {saving ? "Saving…" : submitLabel}
+            {saving ? copy.saving : submitLabel}
           </Button>
         </div>
       </div>

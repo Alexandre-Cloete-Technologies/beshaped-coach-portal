@@ -181,9 +181,17 @@ const dayContent = (w: InternalWorkout): Omit<InternalWorkout, "dayNumber" | "we
   exercises: (w.exercises || []).map((ex) => ({ ...ex, musclesInvolved: [...(ex.musclesInvolved || [])] })),
 });
 
-const makeEmptyPhase = (index: number, durationWeeks: number): InternalPhase => ({
+/** The default name of the phase at `index` ("Phase 1"); the builder passes its own, translated one. */
+const englishPhaseName = (n: number) => `Phase ${n}`;
+const englishCopyName = (name: string) => `${name} (copy)`;
+
+const makeEmptyPhase = (
+  index: number,
+  durationWeeks: number,
+  phaseName: (n: number) => string = englishPhaseName
+): InternalPhase => ({
   phaseId: newPhaseId(),
-  name: `Phase ${index + 1}`,
+  name: phaseName(index + 1),
   description: "",
   order: index,
   durationWeeks,
@@ -191,7 +199,7 @@ const makeEmptyPhase = (index: number, durationWeeks: number): InternalPhase => 
   workouts: Array.from({ length: durationWeeks * 7 }, (_, i) => emptyWorkout(i)),
 });
 
-const createDefaultProgram = (): ProgramFormData => ({
+const createDefaultProgram = (phaseName: (n: number) => string = englishPhaseName): ProgramFormData => ({
   name: "",
   description: "",
   accessType: "free",
@@ -200,7 +208,7 @@ const createDefaultProgram = (): ProgramFormData => ({
     {
       // Unique, never "phase_1": a cleared or restarted program must not reuse an earlier phase's id.
       phaseId: newPhaseId(),
-      name: "Phase 1",
+      name: phaseName(1),
       description: "",
       order: 0,
       durationWeeks: 2,
@@ -322,6 +330,9 @@ export interface UseProgramEditorOptions {
   draftKey?: string;
   /** When true, all phase cards start expanded (e.g. program detail). Default: only phase 1. */
   defaultExpandAllPhases?: boolean;
+  /** Names for new phases ("Phase 2") and duplicated ones ("Phase 2 (copy)"), in the coach's language. */
+  phaseName?: (n: number) => string;
+  copyName?: (name: string) => string;
 }
 
 export interface SelectedSlot {
@@ -423,6 +434,8 @@ export function useProgramEditor({
   initialProgram,
   draftKey,
   defaultExpandAllPhases = false,
+  phaseName = englishPhaseName,
+  copyName = englishCopyName,
 }: UseProgramEditorOptions) {
   // Program state
   // A saved browser draft (builder only, when draftKey is set) wins over the initial program. Read once here:
@@ -444,7 +457,10 @@ export function useProgramEditor({
         // ignore a corrupt draft
       }
     }
-    return { program: normalizeInitialProgram(initialProgram), restoredDraftAt: null };
+    return {
+      program: initialProgram ? normalizeInitialProgram(initialProgram) : createDefaultProgram(phaseName),
+      restoredDraftAt: null,
+    };
   });
   const [program, setProgram] = useState<ProgramFormData>(initialState.program);
   /** When a draft with real content was restored on open: its save time (0 if unknown), else null. */
@@ -678,7 +694,7 @@ export function useProgramEditor({
 
   const addPhase = useCallback(() => {
     setProgram((prev) => {
-      const newPhase = makeEmptyPhase(prev.phases.length, 1);
+      const newPhase = makeEmptyPhase(prev.phases.length, 1, phaseName);
       const next = { ...prev, phases: [...prev.phases, newPhase] };
       setExpandedPhases((prevExpanded) => {
         const set = new Set(prevExpanded);
@@ -687,7 +703,7 @@ export function useProgramEditor({
       });
       return next;
     });
-  }, []);
+  }, [phaseName]);
 
   const deletePhase = useCallback((phaseIdx: number) => {
     setProgram((prev) => {
@@ -705,7 +721,7 @@ export function useProgramEditor({
       const copy: InternalPhase = {
         ...source,
         phaseId: newPhaseId(),
-        name: `${source.name || `Phase ${phaseIdx + 1}`} (copy)`,
+        name: copyName(source.name || phaseName(phaseIdx + 1)),
         focusAreas: [...(source.focusAreas || [])],
         workouts: source.workouts.map((w) => ({ ...w, ...dayContent(w) })),
       };
@@ -714,7 +730,7 @@ export function useProgramEditor({
       setExpandedPhases((expanded) => new Set(expanded).add(copy.phaseId));
       return { ...prev, phases: phases.map((p, i) => ({ ...p, order: i })) };
     });
-  }, []);
+  }, [phaseName, copyName]);
 
   /** Move a phase one place up (-1) or down (+1). Phase ids stay, so clients' logs keep matching. */
   const movePhase = useCallback((phaseIdx: number, direction: -1 | 1) => {
@@ -975,7 +991,7 @@ export function useProgramEditor({
   );
 
   const resetProgram = useCallback(() => {
-    setProgram(createDefaultProgram());
+    setProgram(createDefaultProgram(phaseName));
     setExpandedPhases(new Set());
     setSelectedSlot(null);
     setSelectedTemplate(null);
@@ -987,7 +1003,7 @@ export function useProgramEditor({
     if (draftKey && typeof window !== "undefined") {
       localStorage.removeItem(draftKey);
     }
-  }, [draftKey]);
+  }, [draftKey, phaseName]);
 
   const resetToLastLoaded = useCallback(() => {
     if (initialProgram == null) return;

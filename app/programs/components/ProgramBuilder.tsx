@@ -41,20 +41,21 @@ import {
 
 import { useToast } from "@/lib/toast";
 import { Button, buttonVariants } from "@/components/ui/button";
-const dayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
+import type { Messages } from "@/lib/i18n/messages";
+
+type ProgramCopy = Messages["programs"];
+
 /** "today at 14:05", "yesterday at 09:30" or "12 Nov at 18:00" for when a draft was last edited. */
-const formatDraftTime = (ms: number) => {
+const formatDraftTime = (ms: number, copy: ProgramCopy, locale: string) => {
   const d = new Date(ms);
-  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const time = d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
   const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((startOfDay(new Date()) - startOfDay(d)) / 86_400_000);
-  if (days === 0) return `today at ${time}`;
-  if (days === 1) return `yesterday at ${time}`;
-  return `${d.toLocaleDateString(undefined, { day: "numeric", month: "short" })} at ${time}`;
+  if (days === 0) return copy.draftToday(time);
+  if (days === 1) return copy.draftYesterday(time);
+  return copy.draftOn(d.toLocaleDateString(locale, { day: "numeric", month: "short" }), time);
 };
-
-/** "week 2, Wed" for a day's index within its phase. */
-const dayLabel = (dayIdx: number) => `week ${Math.floor(dayIdx / 7) + 1}, ${dayNames[dayIdx % 7]}`;
 
 export interface ProgramBuilderProps {
   initialProgram?: Partial<ProgramFormData>;
@@ -72,7 +73,7 @@ export interface ProgramBuilderProps {
 export default function ProgramBuilder({
   initialProgram,
   draftKey,
-  submitLabel = "Save",
+  submitLabel,
   saving = false,
   showClearButton = false,
   onClear,
@@ -81,10 +82,17 @@ export default function ProgramBuilder({
   defaultExpandAllPhases = false,
 }: ProgramBuilderProps) {
   const toast = useToast();
+  const copy = useMessages().programs;
+  const { locale } = useLocale();
+  const dayNames = copy.weekdays;
+  /** "week 2, Wed" for a day's index within its phase. */
+  const dayLabel = (dayIdx: number) => copy.dayLabel(Math.floor(dayIdx / 7) + 1, dayNames[dayIdx % 7]);
   const editor = useProgramEditor({
     initialProgram,
     draftKey,
     defaultExpandAllPhases,
+    phaseName: copy.phaseName,
+    copyName: copy.copyName,
   });
 
   const {
@@ -145,7 +153,7 @@ export default function ProgramBuilder({
   const [pendingWeekCopy, setPendingWeekCopy] = useState<{ phaseIdx: number; weekIdx: number } | null>(null);
   const doCopyWeek = (phaseIdx: number, weekIdx: number) => {
     copyWeekToNext(phaseIdx, weekIdx);
-    toast.success(`Copied week ${weekIdx + 1} to week ${weekIdx + 2}.`);
+    toast.success(copy.copiedWeek(weekIdx + 1, weekIdx + 2));
   };
   const requestCopyWeek = (phaseIdx: number, weekIdx: number) => {
     const next = program.phases[phaseIdx].workouts.slice((weekIdx + 1) * 7, (weekIdx + 2) * 7);
@@ -230,7 +238,7 @@ export default function ProgramBuilder({
   const startCopyDay = (phaseIdx: number, dayIdx: number) => {
     const day = program.phases[phaseIdx]?.workouts[dayIdx];
     if (!day) return;
-    setCopiedDay({ label: day.isRestDay ? "Rest day" : day.workoutName || "Workout", content: day });
+    setCopiedDay({ label: day.isRestDay ? copy.restDay : day.workoutName || copy.workout, content: day });
   };
   const pasteCopiedDay = (phaseIdx: number, dayIdx: number) => {
     if (!copiedDay) return;
@@ -286,13 +294,7 @@ export default function ProgramBuilder({
       dropTemplateOnDay(phaseIdx, dayIdx, template);
       const missing = missingInTemplate(template);
       if (missing.length > 0) {
-        toast.error(
-          `${template.name} has ${missing.length} exercise${missing.length === 1 ? "" : "s"} that ${
-            missing.length === 1 ? "isn't" : "aren't"
-          } in the exercise library (${missing.join(", ")}). Open the day and replace ${
-            missing.length === 1 ? "it" : "them"
-          } before saving.`
-        );
+        toast.error(copy.templateMissing(template.name, missing.length, missing.join(", ")));
       }
     } catch (err) {
       console.error("Failed to drop template:", err);
@@ -332,6 +334,7 @@ export default function ProgramBuilder({
   // Leaving a saved program with unsaved edits asks first: closing/reloading the tab (browser prompt) and clicking
   // any link inside the app (Back to Programs, the menu). New programs keep a browser draft, so they don't ask.
   const guardLeaving = initialProgram != null && hasUnsavedChanges && !saving;
+  const leaveMessage = copy.leaveUnsaved;
   useEffect(() => {
     if (!guardLeaving) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -344,7 +347,7 @@ export default function ProgramBuilder({
       if (!(link instanceof HTMLAnchorElement) || link.target === "_blank") return;
       const url = new URL(link.href, window.location.href);
       if (url.origin !== window.location.origin || url.pathname === window.location.pathname) return;
-      if (!window.confirm("You have unsaved changes to this program. Leave without saving?")) {
+      if (!window.confirm(leaveMessage)) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -355,34 +358,34 @@ export default function ProgramBuilder({
       window.removeEventListener("beforeunload", onBeforeUnload);
       document.removeEventListener("click", onLinkClick, true);
     };
-  }, [guardLeaving]);
+  }, [guardLeaving, leaveMessage]);
 
   const handleSave = async () => {
     if (saving) return;
     const trimmedName = program.name.trim();
     if (!trimmedName) {
-      toast.error("Please enter a program title before saving.");
+      toast.error(copy.needTitle);
       return;
     }
     if (
       program.accessType === "paid" &&
       (program.price == null || program.price <= 0)
     ) {
-      toast.error("Enter a price above 0 for paid programs (in N$).");
+      toast.error(copy.needPrice);
       return;
     }
     // A program with no workouts at all would reach the app (and store) empty.
     if (!program.phases.some((p) => p.workouts.some((w) => !w.isRestDay && !!w.workoutName))) {
-      toast.error("Add at least one workout before saving the program.");
+      toast.error(copy.needWorkout);
       return;
     }
     // Every exercise must be a real library exercise: the mobile app loads them by id.
     if (loadingExercises) {
-      toast.error("The exercise library is still loading. Try saving again in a moment.");
+      toast.error(copy.libraryStillLoading);
       return;
     }
     if (exercisesError) {
-      toast.error("The exercise library didn't load, so the program's exercises can't be checked. Reload it, then save.");
+      toast.error(copy.libraryNotLoaded);
       return;
     }
     const unknown = findUnknownExercises(program, new Set(exercises.map((e) => e.id)));
@@ -391,10 +394,8 @@ export default function ProgramBuilder({
         .slice(0, 8)
         .map((u) => `• ${u.exerciseName} (${u.phaseName}, ${u.workoutName})`)
         .join("\n");
-      const more = unknown.length > 8 ? `\n…and ${unknown.length - 8} more.` : "";
-      toast.error(
-        `These exercises aren't in the exercise library, so the app couldn't load them:\n\n${list}${more}\n\nReplace them with exercises from the library, then save.`
-      );
+      const more = unknown.length > 8 ? `\n${copy.unknownMore(unknown.length - 8)}` : "";
+      toast.error(`${copy.unknownIntro}\n\n${list}${more}\n\n${copy.unknownOutro}`);
       return;
     }
     try {
@@ -402,7 +403,7 @@ export default function ProgramBuilder({
     } catch (err) {
       console.error("Save program failed:", err);
       const message =
-        err instanceof Error ? err.message : "Something went wrong while saving.";
+        err instanceof Error ? err.message : copy.saveFailedGeneric;
       toast.error(message);
     }
   };
@@ -422,9 +423,9 @@ export default function ProgramBuilder({
       {/* Sidebar Header / Search */}
       <div className="p-4 border-b border-border space-y-3">
         <div>
-          <h2 className="text-sm font-semibold text-card-foreground">Saved workouts</h2>
+          <h2 className="text-sm font-semibold text-card-foreground">{copy.savedWorkouts}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Drag a workout onto a day, or click a day to build one.
+            {copy.savedWorkoutsHint}
           </p>
         </div>
         <div className="relative">
@@ -434,12 +435,12 @@ export default function ProgramBuilder({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="block w-full pl-10 pr-3 py-2 border-none rounded-lg bg-muted text-sm placeholder-muted-foreground focus:ring-2 focus:ring-ring focus:bg-card transition-all"
-            placeholder="Search workouts…"
+            placeholder={copy.searchWorkouts}
           />
         </div>
         <div
           role="radiogroup"
-          aria-label="Whose workouts to show"
+          aria-label={copy.whoseWorkouts}
           className="flex overflow-hidden rounded-lg border border-border text-xs divide-x divide-border"
         >
           {(["all", "mine"] as const).map((value) => (
@@ -453,7 +454,7 @@ export default function ProgramBuilder({
                 workoutOwner === value ? "bg-action text-white" : "bg-card text-card-foreground hover:bg-muted"
               }`}
             >
-              {value === "all" ? "All" : "Mine"}
+              {value === "all" ? copy.all : copy.mine}
             </button>
           ))}
         </div>
@@ -481,22 +482,22 @@ export default function ProgramBuilder({
         onClick={() => openTemplateModal(workout)}
         title={
           missing.length > 0
-            ? `${missing.length} exercise${missing.length === 1 ? " isn't" : "s aren't"} in the exercise library: ${missing.join(", ")}`
-            : "Drag onto a day, or click to preview"
+            ? copy.missingInLibrary(missing.length, missing.join(", "))
+            : copy.dragOrPreview
         }
       >
         <GripVertical className="w-4 h-4 shrink-0 text-muted-foreground/60 group-hover:text-muted-foreground" aria-hidden />
         <div className="flex-1 min-w-0">
           <p className="text-sm font-medium text-card-foreground truncate">{workout.name}</p>
           <p className="text-xs text-muted-foreground truncate">
-            {workout.exercises} {workout.exercises === 1 ? "exercise" : "exercises"}
-            {mine && workoutOwner === "all" ? " · yours" : ""}
+            {copy.exerciseCount(workout.exercises)}
+            {mine && workoutOwner === "all" ? copy.yours : ""}
           </p>
         </div>
         {missing.length > 0 && (
           <AlertTriangle
             className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
-            aria-label={`${missing.length} missing exercise${missing.length === 1 ? "" : "s"}`}
+            aria-label={copy.missingCount(missing.length)}
           />
         )}
       </div>
@@ -507,15 +508,15 @@ export default function ProgramBuilder({
     <>
       {loadingTemplates && (
         <div className="text-center py-3 text-muted-foreground text-sm">
-          Loading saved workouts…
+          {copy.loadingWorkouts}
         </div>
       )}
 
       {!loadingTemplates && templateFetchError && (
         <div role="alert" className="px-2 py-6 text-center text-xs text-muted-foreground">
-          <p className="text-sm font-medium text-card-foreground">{templateFetchError}</p>
+          <p className="text-sm font-medium text-card-foreground">{copy.workoutsLoadFailed}</p>
           <Button variant="outline" size="sm" className="mt-3" onClick={() => void fetchWorkoutTemplates()}>
-            Try again
+            {copy.tryAgain}
           </Button>
         </div>
       )}
@@ -529,13 +530,13 @@ export default function ProgramBuilder({
         savedTemplates.length === 0 &&
         !templateFetchError && (
           <div className="px-2 py-6 text-center text-xs text-muted-foreground">
-            <p className="text-sm font-medium text-card-foreground">No saved workouts yet</p>
+            <p className="text-sm font-medium text-card-foreground">{copy.noSavedWorkouts}</p>
             <p className="mt-1">
-              Create them under{" "}
+              {copy.noSavedWorkoutsBefore}
               <Link href="/workouts" className="text-primary hover:underline">
-                Workouts
+                {copy.workoutsLink}
               </Link>
-              , or click a day to build one here.
+              {copy.noSavedWorkoutsAfter}
             </p>
           </div>
         )}
@@ -547,8 +548,8 @@ export default function ProgramBuilder({
         filteredTemplates.length === 0 &&
         !templateFetchError && (
           <div className="px-2 py-6 text-center text-xs text-muted-foreground">
-            <p className="text-sm font-medium text-card-foreground">You haven&apos;t made any workouts yet</p>
-            <p className="mt-1">Switch to All to see everyone&apos;s, or click a day to build one.</p>
+            <p className="text-sm font-medium text-card-foreground">{copy.noneOfYours}</p>
+            <p className="mt-1">{copy.noneOfYoursHint}</p>
           </div>
         )}
 
@@ -557,7 +558,7 @@ export default function ProgramBuilder({
         filteredTemplates.length === 0 &&
         !templateFetchError && (
           <div className="text-center py-8 text-muted-foreground text-sm">
-            No workouts match &quot;{searchQuery}&quot;
+            {copy.noMatch(searchQuery)}
           </div>
         )}
     </>
@@ -587,14 +588,14 @@ export default function ProgramBuilder({
             draggable
             onDragStart={(e) => handleDayDragStart(e, phaseIdx, globalDayIdx)}
             onDragEnd={endWorkoutDrag}
-            title="Drag to move this rest day"
+            title={copy.dragRestDay}
           >
             <button
               type="button"
               onClick={() => startCopyDay(phaseIdx, globalDayIdx)}
               className="absolute top-0 left-0 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-beshaped-dark-green transition-all"
-              title="Copy this rest day to other days"
-              aria-label={`Copy rest day (${dayLabel(globalDayIdx)})`}
+              title={copy.copyRestDay}
+              aria-label={copy.copyRestDayLabel(dayLabel(globalDayIdx))}
             >
               <Copy className="w-3.5 h-3.5" />
             </button>
@@ -602,12 +603,12 @@ export default function ProgramBuilder({
               type="button"
               onClick={() => clearDay(phaseIdx, globalDayIdx)}
               className="absolute top-0 right-0 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-red-500 transition-all"
-              title="Remove rest day"
-              aria-label={`Remove rest day (${dayLabel(globalDayIdx)})`}
+              title={copy.removeRestDay}
+              aria-label={copy.removeRestDayLabel(dayLabel(globalDayIdx))}
             >
               <X className="w-4 h-4" />
             </button>
-            <span className="text-xs text-amber-800 dark:text-amber-300">Rest day</span>
+            <span className="text-xs text-amber-800 dark:text-amber-300">{copy.restDay}</span>
           </div>
         </div>
       );
@@ -630,14 +631,14 @@ export default function ProgramBuilder({
               className="flex flex-1 flex-col items-center justify-center gap-1 rounded-md border border-dashed border-transparent text-xs text-muted-foreground transition-colors group-hover/day:border-border hover:!border-beshaped-dark-green hover:bg-beshaped-green/10 hover:text-beshaped-dark-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:text-beshaped-green"
             >
               <Plus className="h-4 w-4 opacity-60 group-hover/day:opacity-100" />
-              <span className="opacity-0 transition-opacity group-hover/day:opacity-100">Add workout</span>
+              <span className="opacity-0 transition-opacity group-hover/day:opacity-100">{copy.addWorkout}</span>
             </button>
             <button
               type="button"
               onClick={() => setRestDay(phaseIdx, globalDayIdx)}
               className="mx-auto rounded-sm border border-transparent px-2 py-0.5 text-[11px] text-muted-foreground opacity-0 transition-all group-hover/day:opacity-100 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-800 focus-visible:opacity-100 dark:hover:border-amber-700 dark:hover:bg-amber-900/30 dark:hover:text-amber-300"
             >
-              Rest day
+              {copy.restDay}
             </button>
           </div>
         </div>
@@ -657,7 +658,7 @@ export default function ProgramBuilder({
           draggable
           onDragStart={(e) => handleDayDragStart(e, phaseIdx, globalDayIdx)}
           onDragEnd={endWorkoutDrag}
-          title="Click to edit · drag to move to another day"
+          title={copy.dayHint}
         >
           <div className="flex justify-between">
             <button
@@ -667,8 +668,8 @@ export default function ProgramBuilder({
                 startCopyDay(phaseIdx, globalDayIdx);
               }}
               className="rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-beshaped-dark-green transition-opacity"
-              title="Copy this workout to other days"
-              aria-label={`Copy ${workout.workoutName} (${dayLabel(globalDayIdx)})`}
+              title={copy.copyWorkout}
+              aria-label={copy.copyWorkoutLabel(workout.workoutName, dayLabel(globalDayIdx))}
             >
               <Copy className="w-3.5 h-3.5" />
             </button>
@@ -677,11 +678,11 @@ export default function ProgramBuilder({
               onClick={(e) => {
                 e.stopPropagation();
                 clearDay(phaseIdx, globalDayIdx);
-                toast.info(`Removed ${workout.workoutName} from ${dayLabel(globalDayIdx)}. Reset undoes all unsaved changes.`);
+                toast.info(copy.removedWorkout(workout.workoutName ?? "", dayLabel(globalDayIdx)));
               }}
               className="rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-red-500 transition-opacity"
-              title="Remove workout from this day"
-              aria-label={`Remove ${workout.workoutName} from ${dayLabel(globalDayIdx)}`}
+              title={copy.removeWorkout}
+              aria-label={copy.removeWorkoutLabel(workout.workoutName, dayLabel(globalDayIdx))}
             >
               <X className="w-4 h-4" />
             </button>
@@ -692,16 +693,16 @@ export default function ProgramBuilder({
           <div className="flex flex-col items-center justify-center gap-1 text-[11px] text-muted-foreground mt-auto">
             {hasExercises && (
               <span className="text-[11px] text-muted-foreground">
-                {workout.exercises.length} {workout.exercises.length === 1 ? "exercise" : "exercises"}
+                {copy.exerciseCount(workout.exercises.length)}
               </span>
             )}
             {missingOnDay > 0 && (
               <span
                 className="inline-flex items-center gap-1 rounded-sm bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200"
-                title="Some exercises aren't in the exercise library. Click the day to replace them; Save is blocked until then."
+                title={copy.missingOnDayHint}
               >
                 <AlertTriangle className="h-3 w-3" />
-                {missingOnDay} missing
+                {copy.missingOnDay(missingOnDay)}
               </span>
             )}
           </div>
@@ -731,7 +732,7 @@ export default function ProgramBuilder({
               type="button"
               onClick={() => togglePhase(phase.phaseId)}
               aria-expanded={expanded}
-              aria-label={expanded ? `Collapse ${phase.name}` : `Expand ${phase.name}`}
+              aria-label={expanded ? copy.collapsePhase(phase.name) : copy.expandPhase(phase.name)}
               className="text-muted-foreground hover:text-primary transition-colors shrink-0"
             >
               <ChevronDown
@@ -745,10 +746,10 @@ export default function ProgramBuilder({
                 type="text"
                 value={phase.name}
                 onChange={(e) => updatePhaseName(phaseIdx, e.target.value)}
-                aria-label="Phase name"
-                title="Click to rename the phase"
+                aria-label={copy.phaseNameLabel}
+                title={copy.renamePhase}
                 className="text-base font-semibold text-card-foreground bg-transparent p-0 shrink-0 w-auto min-w-[6rem] max-w-[40%] border-0 border-b border-dashed border-transparent hover:border-muted-foreground/50 focus:border-beshaped-dark-green focus:outline-none focus:ring-0 transition-colors"
-                placeholder="Phase name"
+                placeholder={copy.phaseNameLabel}
               />
             </div>
           </div>
@@ -756,7 +757,7 @@ export default function ProgramBuilder({
             <div className="flex items-center gap-2 rounded-lg px-3 py-1.5 border border-border">
               <Clock className="w-3 h-3 text-muted-foreground" />
               <select
-                aria-label={`Length of ${phase.name}`}
+                aria-label={copy.lengthOf(phase.name)}
                 value={phase.durationWeeks}
                 onChange={(e) =>
                   updatePhaseDuration(phaseIdx, parseInt(e.target.value))
@@ -766,7 +767,7 @@ export default function ProgramBuilder({
                 {/* 1–12 weeks, plus the phase's own length if it's longer (never shrink a saved phase by accident). */}
                 {Array.from({ length: Math.max(12, phase.durationWeeks) }, (_, i) => i + 1).map((num) => (
                   <option key={num} value={num}>
-                    {num} {num === 1 ? "week" : "weeks"}
+                    {copy.weekCount(num)}
                   </option>
                 ))}
               </select>
@@ -778,11 +779,11 @@ export default function ProgramBuilder({
                 setPhaseDescriptionDraft(phase.description || "");
               }}
               className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-              title={phase.description?.trim() ? "Edit phase notes" : "Add phase notes"}
-              aria-label={phase.description?.trim() ? `Edit notes for ${phase.name}` : `Add notes for ${phase.name}`}
+              title={phase.description?.trim() ? copy.editNotesTitle : copy.addNotesTitle}
+              aria-label={phase.description?.trim() ? copy.editNotesFor(phase.name) : copy.addNotesFor(phase.name)}
             >
               <NotebookPen className="w-4 h-4" />
-              {phase.description?.trim() ? "Notes" : "Add notes"}
+              {phase.description?.trim() ? copy.notes : copy.addNotes}
             </button>
             <div
               className="relative"
@@ -796,7 +797,7 @@ export default function ProgramBuilder({
                 type="button"
                 aria-expanded={phaseMenuOpenId === phase.phaseId}
                 aria-haspopup="menu"
-                aria-label={`More options for ${phase.name}`}
+                aria-label={copy.moreOptions(phase.name)}
                 onClick={(e) => {
                   e.stopPropagation();
                   setPhaseMenuOpenId((id) =>
@@ -814,17 +815,17 @@ export default function ProgramBuilder({
                 >
                   {[
                     {
-                      label: "Duplicate phase",
+                      label: copy.duplicatePhase,
                       icon: Copy,
                       disabled: false,
                       run: () => {
                         duplicatePhase(phaseIdx);
-                        toast.success(`Duplicated ${phase.name || "the phase"}.`);
+                        toast.success(copy.duplicated(phase.name || copy.thePhase));
                       },
                     },
-                    { label: "Move up", icon: ArrowUp, disabled: phaseIdx === 0, run: () => movePhase(phaseIdx, -1) },
+                    { label: copy.moveUp, icon: ArrowUp, disabled: phaseIdx === 0, run: () => movePhase(phaseIdx, -1) },
                     {
-                      label: "Move down",
+                      label: copy.moveDown,
                       icon: ArrowDown,
                       disabled: phaseIdx === program.phases.length - 1,
                       run: () => movePhase(phaseIdx, 1),
@@ -855,7 +856,7 @@ export default function ProgramBuilder({
                       e.stopPropagation();
                       setPhaseMenuOpenId(null);
                       if (program.phases.length <= 1) {
-                        toast.error("A program must have at least one phase.");
+                        toast.error(copy.needOnePhase);
                         return;
                       }
                       setPhasePendingDeleteIdx(phaseIdx);
@@ -863,7 +864,7 @@ export default function ProgramBuilder({
                     className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent dark:disabled:hover:bg-transparent"
                   >
                     <Trash2 className="h-4 w-4 shrink-0" />
-                    Delete phase
+                    {copy.deletePhase}
                   </button>
                 </div>
               )}
@@ -892,13 +893,13 @@ export default function ProgramBuilder({
                     className="grid grid-cols-[3rem_repeat(7,minmax(0,1fr))] border-b border-border last:border-b-0"
                   >
                     <div className="group/week flex flex-col items-center justify-center gap-1 border-r border-border bg-muted/40 text-xs font-medium text-muted-foreground">
-                      W{weekIdx + 1}
+                      {copy.weekShort(weekIdx + 1)}
                       {weekIdx < Math.ceil(totalDays / 7) - 1 && (
                         <button
                           type="button"
                           onClick={() => requestCopyWeek(phaseIdx, weekIdx)}
-                          title={`Copy week ${weekIdx + 1} to week ${weekIdx + 2}`}
-                          aria-label={`Copy week ${weekIdx + 1} to week ${weekIdx + 2}`}
+                          title={copy.copyWeek(weekIdx + 1, weekIdx + 2)}
+                          aria-label={copy.copyWeek(weekIdx + 1, weekIdx + 2)}
                           className="rounded p-1 text-muted-foreground/70 transition-colors hover:bg-beshaped-green/15 hover:text-beshaped-dark-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <CopyPlus className="h-3.5 w-3.5" />
@@ -946,10 +947,10 @@ export default function ProgramBuilder({
                             <button
                               type="button"
                               onClick={() => pasteCopiedDay(phaseIdx, idx)}
-                              aria-label={`Paste ${copiedDay.label} on ${dayLabel(idx)}`}
+                              aria-label={copy.pasteOn(copiedDay.label, dayLabel(idx))}
                               className="absolute inset-1 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-beshaped-green/60 bg-card/70 text-xs font-medium text-beshaped-dark-green opacity-80 backdrop-blur-[1px] transition-all hover:border-beshaped-dark-green hover:bg-beshaped-green/15 hover:opacity-100 dark:text-beshaped-green"
                             >
-                              Paste
+                              {copy.paste}
                             </button>
                           )}
                         </div>
@@ -963,17 +964,12 @@ export default function ProgramBuilder({
             <div className="bg-muted/50 px-6 py-3 border-t border-border flex items-center justify-between">
               <div className="flex gap-4 text-xs text-muted-foreground">
                 <span>
-                  Total Workouts:{" "}
-                  {
-                    phase.workouts.filter(
-                      (w) => w.workoutName && !w.isRestDay
-                    ).length
-                  }
+                  {copy.totalWorkouts(phase.workouts.filter((w) => w.workoutName && !w.isRestDay).length)}
                 </span>
               </div>
               <span className="text-xs text-muted-foreground">
-                Tip: drag a day to move it, or use its copy icon to repeat it
-                {phase.durationWeeks > 1 ? ". The icon under a week number copies the whole week." : "."}
+                {copy.tip}
+                {phase.durationWeeks > 1 ? copy.tipWeek : ""}
               </span>
             </div>
           </>
@@ -992,24 +988,21 @@ export default function ProgramBuilder({
         <div className="space-y-5">
         {/* Read-only total: each phase sets its own length in its header. */}
         <div>
-          <p className="block text-xs font-medium text-muted-foreground mb-1.5">Total length</p>
+          <p className="block text-xs font-medium text-muted-foreground mb-1.5">{copy.totalLength}</p>
           <p className="text-sm text-card-foreground">
-            {totalDuration} {totalDuration === 1 ? "week" : "weeks"}
+            {copy.weekCount(totalDuration)}
             {program.phases.length > 1 && (
-              <span className="text-muted-foreground">
-                {" "}
-                across {program.phases.length} phases
-              </span>
+              <span className="text-muted-foreground"> {copy.acrossPhases(program.phases.length)}</span>
             )}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Set each phase&apos;s length with the weeks menu on the phase.
+            {copy.lengthHint}
           </p>
         </div>
 
         <div>
-          <p className="block text-xs font-medium text-muted-foreground mb-1.5">Access</p>
-          <div role="radiogroup" aria-label="Access" className="flex overflow-hidden rounded-lg border border-border divide-x divide-border">
+          <p className="block text-xs font-medium text-muted-foreground mb-1.5">{copy.access}</p>
+          <div role="radiogroup" aria-label={copy.access} className="flex overflow-hidden rounded-lg border border-border divide-x divide-border">
                 <button
                   type="button"
                   role="radio"
@@ -1021,7 +1014,7 @@ export default function ProgramBuilder({
                       : "bg-card text-card-foreground hover:bg-muted"
                   }`}
                 >
-                  Free
+                  {copy.free}
                 </button>
                 <button
                   type="button"
@@ -1034,7 +1027,7 @@ export default function ProgramBuilder({
                       : "bg-card text-card-foreground hover:bg-muted"
                   }`}
                 >
-                  Custom
+                  {copy.custom}
                 </button>
                 <button
                   type="button"
@@ -1047,21 +1040,21 @@ export default function ProgramBuilder({
                       : "bg-card text-card-foreground hover:bg-muted"
                   }`}
                 >
-                  Paid
+                  {copy.paid}
                 </button>
           </div>
           {/* What each option means (ADR 0001: the app shows free programs; the store sells paid ones). */}
           <p className="mt-2 text-xs text-muted-foreground">
             {program.accessType === "free"
-              ? "Free: every client can find and start it in the app."
+              ? copy.freeHint
               : program.accessType === "paid"
-                ? "Paid: sold in the BeShaped store; clients get it after buying."
-                : "Custom: only clients you assign it to can see it."}
+                ? copy.paidHint
+                : copy.customHint}
           </p>
           {program.accessType === "paid" && (
             <div className="mt-3">
               <label htmlFor="program-price" className="block text-xs font-medium text-muted-foreground mb-1.5">
-                Price (N$)
+                {copy.price}
               </label>
               <input
                 id="program-price"
@@ -1083,7 +1076,7 @@ export default function ProgramBuilder({
 
         <div className="flex flex-col">
           <label htmlFor="program-description" className="block text-xs font-medium text-muted-foreground mb-1.5">
-            Description
+            {copy.description}
           </label>
           <textarea
             id="program-description"
@@ -1091,7 +1084,7 @@ export default function ProgramBuilder({
             onChange={(e) => setProgramDescription(e.target.value)}
             rows={5}
             className="w-full flex-1 px-3 py-2 rounded-lg border border-border bg-card text-sm text-card-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring resize-y min-h-[140px] xl:min-h-[220px]"
-            placeholder="Goals, focus areas, who it's for…"
+            placeholder={copy.descriptionPlaceholder}
           />
         </div>
       </div>
@@ -1114,28 +1107,27 @@ export default function ProgramBuilder({
               className="inline-flex self-start items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
-              Back to Programs
+              {copy.backToPrograms}
             </Link>
             {/* Page title: the program name, edited in place (like the other pages' titles). */}
             <div className="-mt-1">
               <input
                 type="text"
-                aria-label="Program name"
+                aria-label={copy.programName}
                 value={program.name}
                 onChange={(e) => setProgramName(e.target.value)}
-                placeholder="Untitled program"
+                placeholder={copy.untitledProgram}
                 className="w-full max-w-3xl bg-transparent py-0.5 text-4xl font-normal tracking-tight text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
               />
               <p className="mt-1 text-sm text-muted-foreground">
-                {totalDuration} {totalDuration === 1 ? "week" : "weeks"} · {program.phases.length}{" "}
-                {program.phases.length === 1 ? "phase" : "phases"} ·{" "}
+                {copy.weekCount(totalDuration)} · {copy.phaseCount(program.phases.length)} ·{" "}
                 {program.accessType === "paid"
                   ? program.price != null
-                    ? `Paid (N$${program.price})`
-                    : "Paid"
+                    ? copy.paidWithPrice(program.price)
+                    : copy.paid
                   : program.accessType === "assigned"
-                    ? "Custom"
-                    : "Free"}
+                    ? copy.custom
+                    : copy.free}
               </p>
             </div>
             {restoredDraftAt !== null && (
@@ -1144,16 +1136,16 @@ export default function ProgramBuilder({
                 className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-2.5 text-sm text-card-foreground shadow-sm"
               >
                 <span>
-                  We restored the program you were building
-                  {restoredDraftAt > 0 ? ` (last edited ${formatDraftTime(restoredDraftAt)})` : ""}. It&apos;s only
-                  saved in this browser until you click Save.
+                  {copy.restoredDraft}
+                  {restoredDraftAt > 0 ? copy.restoredDraftWhen(formatDraftTime(restoredDraftAt, copy, locale)) : ""}
+                  {copy.restoredDraftNote}
                 </span>
                 <div className="flex items-center gap-2">
                   <Button variant="ghost" size="sm" onClick={() => setShowClearAllConfirm(true)}>
-                    Discard draft
+                    {copy.discardDraft}
                   </Button>
                   <Button variant="outline" size="sm" onClick={dismissDraftNotice}>
-                    Keep working
+                    {copy.keepWorking}
                   </Button>
                 </div>
               </div>
@@ -1163,13 +1155,15 @@ export default function ProgramBuilder({
                 role="alert"
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
               >
-                <span>{exercisesError} You can&apos;t add exercises or save until it loads.</span>
+                <span>
+                  {copy.libraryFailed} {copy.libraryFailedBlocks}
+                </span>
                 <button
                   type="button"
                   onClick={reloadExercises}
                   className="h-8 px-3 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition-colors"
                 >
-                  Try again
+                  {copy.tryAgain}
                 </button>
               </div>
             )}
@@ -1181,11 +1175,12 @@ export default function ProgramBuilder({
                     className="sticky top-0 z-20 flex items-center justify-between gap-3 rounded-lg border border-beshaped-dark-green/40 bg-beshaped-green/10 px-4 py-2.5 text-sm text-card-foreground shadow-sm backdrop-blur"
                   >
                     <span>
-                      Copying <span className="font-medium">{copiedDay.label}</span>: click any day to paste it there.
-                      Press Escape or Done when you&apos;re finished.
+                      {copy.copyingBefore}
+                      <span className="font-medium">{copiedDay.label}</span>
+                      {copy.copyingAfter}
                     </span>
                     <Button size="sm" onClick={() => setCopiedDay(null)}>
-                      Done
+                      {copy.done}
                     </Button>
                   </div>
                 )}
@@ -1199,7 +1194,7 @@ export default function ProgramBuilder({
                   className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border py-3 text-sm font-medium text-muted-foreground transition-colors hover:border-foreground/20 hover:bg-card hover:text-foreground"
                 >
                   <Plus className="w-4 h-4" />
-                  Add phase
+                  {copy.addPhase}
                 </button>
               </div>
 
@@ -1211,9 +1206,9 @@ export default function ProgramBuilder({
         {/* Footer action bar (z-40 so it sits above main scroll content; modals use z-50) */}
         <ProgramBuilderFooterBar
           saving={saving}
-          submitLabel={submitLabel}
+          submitLabel={submitLabel ?? (initialProgram != null ? copy.saveChanges : copy.save)}
           unsavedLabel={
-            hasUnsavedChanges ? (initialProgram != null ? "Unsaved changes" : "Not saved yet") : undefined
+            hasUnsavedChanges ? (initialProgram != null ? copy.unsavedChanges : copy.notSavedYet) : undefined
           }
           onSave={() => {
             void handleSave();
@@ -1235,15 +1230,11 @@ export default function ProgramBuilder({
           onConfirm={async () => {
             handleClearClick();
           }}
-          title="Start over?"
-          message={
-            <p>
-              This clears everything you&apos;ve added to this new program and deletes its draft. It can&apos;t be
-              undone.
-            </p>
-          }
-          confirmLabel="Clear everything"
-          confirmLoadingLabel="Clearing…"
+          title={copy.startOverTitle}
+          message={<p>{copy.startOverMessage}</p>}
+          confirmLabel={copy.clearEverything}
+          confirmLoadingLabel={copy.clearing}
+          cancelLabel={copy.cancel}
         />
 
         {/* Workout Editor Modal — for day workouts */}
@@ -1288,25 +1279,25 @@ export default function ProgramBuilder({
             <div
               role="dialog"
               aria-modal="true"
-              aria-label={`Saved workout: ${selectedTemplate.name}`}
+              aria-label={copy.previewLabel(selectedTemplate.name)}
               className="w-full max-w-2xl rounded-xl border border-border bg-card shadow-2xl"
             >
               <div className="flex items-start justify-between border-b border-border px-6 py-4">
                 <div className="flex-1 min-w-0 mr-4">
                   <p className="text-xs text-muted-foreground">
-                    Saved workout{selectedTemplate.createdBy === uid ? " · made by you" : ""}
+                    {copy.savedWorkout}
+                    {selectedTemplate.createdBy === uid ? copy.madeByYou : ""}
                   </p>
                   <h3 className="mt-1 text-xl font-semibold text-card-foreground">{selectedTemplate.name}</h3>
                   <p className="mt-2 text-xs text-muted-foreground">
-                    {selectedTemplate.exercises} {selectedTemplate.exercises === 1 ? "exercise" : "exercises"} · Drag
-                    it onto a day to add it to the program
+                    {copy.exerciseCount(selectedTemplate.exercises)} · {copy.previewHint}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSelectedTemplate(null)}
                   className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                  aria-label="Close workout preview"
+                  aria-label={copy.closePreview}
                 >
                   <X className="h-5 w-5" />
                 </button>
@@ -1319,10 +1310,7 @@ export default function ProgramBuilder({
                     className="mb-4 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200"
                   >
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                    <span>
-                      Some exercises are no longer in the exercise library, so the app can&apos;t load them. Fix this
-                      workout on the Workouts page, or replace them after adding it to a day.
-                    </span>
+                    <span>{copy.previewMissing}</span>
                   </div>
                 )}
 
@@ -1358,20 +1346,20 @@ export default function ProgramBuilder({
                             {index + 1}. {exercise.exerciseName}
                             {missing && (
                               <span className="ml-2 text-xs font-normal text-amber-800 dark:text-amber-300">
-                                Not in exercise library
+                                {copy.notInLibrary}
                               </span>
                             )}
                           </p>
                           <p className="mt-1 text-xs text-muted-foreground">
-                            {exercise.targetSets ?? "-"} sets • {exercise.targetReps || "-"} reps
-                            {exercise.restPeriod ? ` • rest ${exercise.restPeriod}` : ""}
+                            {copy.setsReps(String(exercise.targetSets ?? "-"), exercise.targetReps || "-")}
+                            {exercise.restPeriod ? copy.rest(exercise.restPeriod) : ""}
                           </p>
                         </div>
                       );
                     })}
                   </div>
                 ) : (
-                  <p className="text-sm text-muted-foreground">This workout has no exercises yet.</p>
+                  <p className="text-sm text-muted-foreground">{copy.noExercises}</p>
                 )}
               </div>
 
@@ -1381,13 +1369,13 @@ export default function ProgramBuilder({
                   target="_blank"
                   rel="noopener noreferrer"
                   className={buttonVariants({ variant: "ghost" })}
-                  title="Opens in a new tab, so this program stays open"
+                  title={copy.opensInNewTab}
                 >
                   <ExternalLink />
-                  Edit in Workouts
+                  {copy.editInWorkouts}
                 </a>
                 <Button variant="outline" onClick={() => setSelectedTemplate(null)}>
-                  Close
+                  {copy.close}
                 </Button>
               </div>
             </div>
@@ -1401,17 +1389,15 @@ export default function ProgramBuilder({
             if (pendingWeekCopy) doCopyWeek(pendingWeekCopy.phaseIdx, pendingWeekCopy.weekIdx);
             setPendingWeekCopy(null);
           }}
-          title="Replace the next week?"
+          title={copy.replaceWeekTitle}
           message={
             pendingWeekCopy ? (
-              <p>
-                Week {pendingWeekCopy.weekIdx + 2} already has workouts or rest days. Copying week{" "}
-                {pendingWeekCopy.weekIdx + 1} will replace them.
-              </p>
+              <p>{copy.replaceWeekMessage(pendingWeekCopy.weekIdx + 1, pendingWeekCopy.weekIdx + 2)}</p>
             ) : null
           }
-          confirmLabel="Copy and replace"
-          confirmLoadingLabel="Copying…"
+          confirmLabel={copy.copyAndReplace}
+          confirmLoadingLabel={copy.copyingWeek}
+          cancelLabel={copy.cancel}
         />
 
         <ConfirmModal
@@ -1423,36 +1409,37 @@ export default function ProgramBuilder({
               setPhasePendingDeleteIdx(null);
             }
           }}
-          title="Delete phase"
+          title={copy.deletePhase}
           message={
             phasePendingDeleteIdx !== null ? (
               <>
                 <p className="mb-1">
-                  Are you sure you want to delete{" "}
+                  {copy.deletePhaseBefore}
                   <span className="font-semibold text-card-foreground">
-                    {program.phases[phasePendingDeleteIdx]?.name.trim() ||
-                      "this phase"}
+                    {program.phases[phasePendingDeleteIdx]?.name.trim() || copy.thisPhase}
                   </span>
-                  ?
+                  {copy.deletePhaseAfter}
                 </p>
-                <p className="text-xs text-muted-foreground">
-                  This cannot be undone.
-                </p>
+                <p className="text-xs text-muted-foreground">{copy.cannotUndo}</p>
               </>
             ) : null
           }
-          confirmLabel="Delete phase"
+          confirmLabel={copy.deletePhase}
+          cancelLabel={copy.cancel}
         />
 
         <PhaseDescriptionModal
           isOpen={phaseDescriptionModalIdx !== null}
           onClose={() => setPhaseDescriptionModalIdx(null)}
-          title="Phase notes"
+          title={copy.phaseNotes}
           subtitle={
             phaseDescriptionModalIdx !== null
-              ? `${program.phases[phaseDescriptionModalIdx]?.name || "This phase"}: its focus and goals. Saved with the program.`
+              ? copy.phaseNotesSubtitle(program.phases[phaseDescriptionModalIdx]?.name || copy.thisPhaseCapital)
               : ""
           }
+          placeholder={copy.phaseNotesPlaceholder}
+          cancelLabel={copy.cancel}
+          doneLabel={copy.done}
           value={phaseDescriptionDraft}
           onChange={setPhaseDescriptionDraft}
           onSave={() => {
