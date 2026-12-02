@@ -12,6 +12,7 @@ import {
 } from "../lib/useProgramEditor";
 
 import { useToast } from "@/lib/toast";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 
 /** The new-program draft lives in this browser, one per coach, so coaches sharing a computer don't see each other's. */
 const draftKeyFor = (uid: string) => `program-builder-draft:${uid}`;
@@ -20,6 +21,7 @@ const LEGACY_DRAFT_KEY = "program-builder-draft";
 
 export default function ProgramBuilderPage() {
   const toast = useToast();
+  const copy = useMessages().programs;
   const router = useRouter();
   const { uid } = useSignedInCoach();
   const draftKey = draftKeyFor(uid);
@@ -52,11 +54,11 @@ export default function ProgramBuilderPage() {
       } catch {
         // storage unavailable
       }
-      toast.success(`"${data.name.trim()}" created.`);
+      toast.success(copy.created(data.name.trim()));
       router.push("/programs");
     } catch (error) {
       console.error("Error saving program:", error);
-      toast.error("Failed to save program. Please try again.");
+      toast.error(copy.createFailed);
     } finally {
       setSaving(false);
     }
@@ -68,7 +70,6 @@ export default function ProgramBuilderPage() {
       draftKey={draftKey}
       showClearButton
       saving={saving}
-      submitLabel="Save"
       backHref="/programs"
       onSave={handleSave}
     />

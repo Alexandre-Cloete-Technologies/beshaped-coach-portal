@@ -10,8 +10,9 @@ import { navItems, isNavItemActive, navItemActiveClass, navItemIdleClass } from 
 
 /**
  * The main menu as a top bar, for full-width editors (program builder, workout editor). Same items, labels, language
- * switch and styles as the left Sidebar. Labels show on wide screens; narrower screens get icons only (with tooltips)
- * so the bar never scrolls sideways.
+ * switch and styles as the left Sidebar. Every label shows only on very wide screens; below that the current section
+ * keeps its label and the rest are icons (with tooltips), so the bar never crowds, even with the longer Afrikaans
+ * labels.
  */
 export default function Navbar() {
   const pathname = usePathname();
@@ -35,21 +36,25 @@ export default function Navbar() {
 
         <nav className="min-w-0 flex-1" aria-label="Main">
           <ul className="flex items-center justify-center gap-1">
-            {navItems.map(({ icon: Icon, label, href }) => (
-              <li key={label} className="shrink-0">
-                <Link
-                  href={href}
-                  title={t.nav[label]}
-                  aria-label={t.nav[label]}
-                  className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors ${
-                    isNavItemActive(href, pathname) ? navItemActiveClass : navItemIdleClass
-                  }`}
-                >
-                  <Icon size={18} />
-                  <span className="hidden xl:inline">{t.nav[label]}</span>
-                </Link>
-              </li>
-            ))}
+            {navItems.map(({ icon: Icon, label, href }) => {
+              const active = isNavItemActive(href, pathname);
+              return (
+                <li key={label} className="shrink-0">
+                  <Link
+                    href={href}
+                    title={t.nav[label]}
+                    aria-label={t.nav[label]}
+                    aria-current={active ? "page" : undefined}
+                    className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors ${
+                      active ? navItemActiveClass : navItemIdleClass
+                    }`}
+                  >
+                    <Icon size={18} />
+                    <span className={active ? "hidden lg:inline" : "hidden 2xl:inline"}>{t.nav[label]}</span>
+                  </Link>
+                </li>
+              );
+            })}
           </ul>
         </nav>
 
@@ -62,7 +67,7 @@ export default function Navbar() {
             className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors ${navItemIdleClass}`}
           >
             <Languages size={18} />
-            <span className="hidden xl:inline">{locale === "en" ? "Afrikaans" : "English"}</span>
+            <span className="hidden 2xl:inline">{locale === "en" ? "Afrikaans" : "English"}</span>
           </button>
           <div className="hidden max-w-[240px] border-l border-border pl-4 sm:block">
             <SignedInUser compact />

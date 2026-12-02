@@ -12,6 +12,8 @@ interface PhaseDescriptionModalProps {
   onChange: (value: string) => void;
   onSave: () => void;
   placeholder?: string;
+  cancelLabel?: string;
+  doneLabel?: string;
 }
 
 /** Notes for one phase of a program. "Done" applies them to the program (it's saved with the program). */
@@ -24,6 +26,8 @@ export default function PhaseDescriptionModal({
   onChange,
   onSave,
   placeholder = "e.g. Build a strength base: 3 full-body sessions a week, moderate weights.",
+  cancelLabel = "Cancel",
+  doneLabel = "Done",
 }: PhaseDescriptionModalProps) {
   useEffect(() => {
     if (!isOpen) return;
@@ -60,9 +64,9 @@ export default function PhaseDescriptionModal({
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-border px-6 py-4 shrink-0">
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {cancelLabel}
           </Button>
-          <Button onClick={onSave}>Done</Button>
+          <Button onClick={onSave}>{doneLabel}</Button>
         </div>
       </div>
     </div>

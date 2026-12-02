@@ -144,12 +144,17 @@ export default function ClientDetailPage() {
 
   const cachedHeaderPhoto = clientId ? getClientProfilePhotoUrl(clientId) : null;
 
-  useEffect(() => {
-    const tab = searchParams.get("tab");
-    if (!tab || !TAB_IDS.has(tab)) return;
-    setActiveTab(tab as TabId);
-    setVisitedTabs((prev) => new Set(prev).add(tab));
-  }, [searchParams]);
+  // Open the tab named in ?tab= when the link changes. Done during render (React's pattern for adjusting state
+  // when an input changes), not in an effect, so the page doesn't render the old tab first.
+  const tabParam = searchParams.get("tab");
+  const [syncedTabParam, setSyncedTabParam] = useState<string | null>(null);
+  if (tabParam !== syncedTabParam) {
+    setSyncedTabParam(tabParam);
+    if (tabParam && TAB_IDS.has(tabParam)) {
+      setActiveTab(tabParam as TabId);
+      setVisitedTabs((prev) => new Set(prev).add(tabParam));
+    }
+  }
 
   useEffect(() => {
     const fetchClient = async () => {

@@ -7,6 +7,7 @@ import { useParams } from "next/navigation";
 import { db } from "@/lib/firebase";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { useToast } from "@/lib/toast";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 import { Button, buttonVariants } from "@/components/ui/button";
 import Navbar from "../../components/Navbar";
 import ProgramBuilder from "../components/ProgramBuilder";
@@ -28,6 +29,7 @@ export default function ProgramDetailPage() {
 function ProgramDetail({ programId }: { programId: string }) {
   const { uid, role } = useSignedInCoach();
   const toast = useToast();
+  const copy = useMessages().programs;
 
   // The last version saved to Firestore (and synced to clients' workout logs). The editor compares against it.
   const [program, setProgram] = useState<ProgramFormData | null>(null);
@@ -83,7 +85,7 @@ function ProgramDetail({ programId }: { programId: string }) {
 
   const handleSave = async (data: ProgramFormData) => {
     if (!programId || !program) {
-      toast.error("The program isn't loaded. Refresh the page and try again.");
+      toast.error(copy.notLoaded);
       return;
     }
     setSaving(true);
@@ -94,17 +96,13 @@ function ProgramDetail({ programId }: { programId: string }) {
       // editor keeps showing unsaved changes, and saving again re-runs the update from the old version.
       await syncWorkoutLogsForProgramChange(program, data, programRef, { uid, role });
       setProgram(data);
-      toast.success("Program saved.");
+      toast.success(copy.saved);
     } catch (err) {
       console.error("Error saving program:", err);
       if (err instanceof WorkoutLogSyncError) {
-        toast.error(err.message);
+        toast.error(copy.syncFailed);
       } else {
-        toast.error(
-          err instanceof Error && err.message.trim()
-            ? err.message
-            : "Failed to save the program. Please try again."
-        );
+        toast.error(copy.saveFailed);
       }
     } finally {
       setSaving(false);
@@ -118,19 +116,15 @@ function ProgramDetail({ programId }: { programId: string }) {
         <main
           className="flex flex-1 flex-col items-center justify-center px-4 py-12"
           aria-busy
-          aria-label="Loading program"
+          aria-label={copy.loadingProgram}
         >
           <div className="max-w-sm text-center">
             <div
               className="mx-auto mb-5 h-12 w-12 animate-spin rounded-full border-2 border-muted border-t-primary"
               role="status"
             />
-            <h2 className="text-lg font-semibold text-foreground">
-              Loading program
-            </h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Fetching your program from the library…
-            </p>
+            <h2 className="text-lg font-semibold text-foreground">{copy.loadingProgram}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">{copy.loadingProgramHint}</p>
           </div>
         </main>
       </div>
@@ -145,23 +139,19 @@ function ProgramDetail({ programId }: { programId: string }) {
           <div role="alert" className="max-w-md text-center">
             {error === "failed" ? (
               <>
-                <h2 className="text-lg font-semibold text-foreground">Couldn&apos;t load this program</h2>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Check your internet connection, then try again. Nothing in the program has changed.
-                </p>
+                <h2 className="text-lg font-semibold text-foreground">{copy.loadFailedTitle}</h2>
+                <p className="mt-2 text-sm text-muted-foreground">{copy.loadFailedHint}</p>
               </>
             ) : (
               <>
-                <h2 className="text-lg font-semibold text-foreground">Program not found</h2>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  It may have been deleted, or the link is wrong.
-                </p>
+                <h2 className="text-lg font-semibold text-foreground">{copy.notFoundTitle}</h2>
+                <p className="mt-2 text-sm text-muted-foreground">{copy.notFoundHint}</p>
               </>
             )}
             <div className="mt-6 flex items-center justify-center gap-3">
-              {error === "failed" && <Button onClick={retryLoad}>Try again</Button>}
+              {error === "failed" && <Button onClick={retryLoad}>{copy.tryAgain}</Button>}
               <Link href="/programs" className={buttonVariants({ variant: "outline" })}>
-                Back to programs
+                {copy.backToPrograms}
               </Link>
             </div>
           </div>
@@ -175,7 +165,6 @@ function ProgramDetail({ programId }: { programId: string }) {
       key={programId}
       initialProgram={program}
       saving={saving}
-      submitLabel="Save Changes"
       backHref="/programs"
       onSave={handleSave}
       defaultExpandAllPhases
