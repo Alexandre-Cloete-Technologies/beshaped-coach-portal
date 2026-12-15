@@ -13,9 +13,11 @@ import {
   type QueryDocumentSnapshot,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import ClientNutritionPlan from "./ClientNutritionPlan";
 
 interface NutritionProps {
   clientId: string;
+  clientName: string;
 }
 
 type MealType = "breakfast" | "lunch" | "dinner" | "snack";
@@ -189,7 +191,7 @@ function buildSections(logs: NutritionLog[]): MealSection[] {
 /** Stable empty list, so the memos below don't recompute on every render while loading. */
 const NO_LOGS: NutritionLog[] = [];
 
-export default function Nutrition({ clientId }: NutritionProps) {
+export default function Nutrition({ clientId, clientName }: NutritionProps) {
   const today = useMemo(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -254,6 +256,7 @@ export default function Nutrition({ clientId }: NutritionProps) {
   return (
     <>
       <div className="flex flex-col gap-6">
+        <ClientNutritionPlan clientId={clientId} clientName={clientName} />
         <div className="bg-card rounded-xl border border-border shadow-sm p-4 sm:p-5">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>

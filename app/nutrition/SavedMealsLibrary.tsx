@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Copy, Pencil, Plus, Search, Trash2, UtensilsCrossed } from "lucide-react";
+import { Copy, Loader2, Pencil, Plus, Search, Trash2, UtensilsCrossed } from "lucide-react";
+import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
 import PageHeader from "../components/PageHeader";
 import { buttonVariants } from "@/components/ui/button";
@@ -11,26 +12,50 @@ import NutritionTabs from "./components/NutritionTabs";
 import RowMenu from "./components/RowMenu";
 import Toast, { useToast } from "./components/Toast";
 import { MACRO_META, formatGrams, formatKcal, macrosForMeal } from "./lib/foods";
+import NutritionDataGate from "./components/NutritionDataGate";
+import BrowserImportBanner from "./components/BrowserImportBanner";
 import { formatUpdated } from "./lib/planStore";
+import { foodStore, useFoods } from "./lib/foodItems";
+import { canEditLibraryDoc } from "./lib/liveCollection";
 import {
   MEAL_CATEGORIES,
   MealCategory,
   SavedMeal,
+  addStarterMeals,
   deleteSavedMeal,
   duplicateSavedMeal,
-  listSavedMeals,
+  mealStore,
   restoreSavedMeal,
+  useSavedMeals,
 } from "./lib/savedMeals";
 
 const primaryButtonClass =
   "inline-flex shrink-0 items-center gap-2 rounded-lg bg-action px-4 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
 
-/** Client-only (reads localStorage on first render); load via next/dynamic with ssr: false. */
+/** The meal library, from Firestore (foods too, for the totals); load via next/dynamic with ssr: false. */
 export default function SavedMealsLibrary() {
+  const meals = useSavedMeals();
+  const foods = useFoods();
+  return (
+    <NutritionDataGate
+      snapshots={[meals, foods]}
+      onRetry={() => {
+        void mealStore.ready();
+        void foodStore.ready();
+      }}
+    >
+      <SavedMealsLibraryContent meals={meals.items} />
+    </NutritionDataGate>
+  );
+}
+
+function SavedMealsLibraryContent({ meals }: { meals: SavedMeal[] }) {
   const router = useRouter();
   const { locale } = useLocale();
   const copy = useMessages().nutrition;
-  const [meals, setMeals] = useState<SavedMeal[]>(listSavedMeals);
+  const data = useMessages().nutritionData;
+  const author = useSignedInCoach();
+  const [addingStarters, setAddingStarters] = useState(false);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<MealCategory | null>(null);
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
@@ -42,27 +67,47 @@ export default function SavedMealsLibrary() {
       .map((m) => ({ meal: m, totals: macrosForMeal(m) }));
   }, [meals, query, category]);
 
-  const refresh = () => setMeals(listSavedMeals());
-
-  const handleDelete = (meal: SavedMeal) => {
-    deleteSavedMeal(meal.id);
-    refresh();
+  const handleDelete = async (meal: SavedMeal) => {
+    try {
+      await deleteSavedMeal(meal.id);
+    } catch (error) {
+      console.error("Error deleting meal:", error);
+      showToast({ message: data.deleteFailed });
+      return;
+    }
     showToast({
       message: copy.deletedNamed(meal.name),
       action: {
         label: copy.undo,
-        onClick: () => {
-          restoreSavedMeal(meal);
-          refresh();
-        },
+        onClick: () =>
+          void restoreSavedMeal(meal).catch((error) => {
+            console.error("Error restoring meal:", error);
+            showToast({ message: data.restoreFailed });
+          }),
       },
     });
   };
 
-  const handleDuplicate = (meal: SavedMeal) => {
-    const duplicated = duplicateSavedMeal(meal.id, copy.copySuffix, copy.untitledMeal);
-    refresh();
-    if (duplicated) showToast({ message: copy.createdNamed(duplicated.name) });
+  const handleDuplicate = async (meal: SavedMeal) => {
+    try {
+      await duplicateSavedMeal(meal, copy.copySuffix, copy.untitledMeal, author);
+      showToast({ message: copy.createdNamed(`${meal.name} (${copy.copySuffix})`) });
+    } catch (error) {
+      console.error("Error duplicating meal:", error);
+      showToast({ message: copy.mealSaveFailed });
+    }
+  };
+
+  const handleAddStarters = async () => {
+    setAddingStarters(true);
+    try {
+      await addStarterMeals(author);
+    } catch (error) {
+      console.error("Error adding starter meals:", error);
+      showToast({ message: copy.mealSaveFailed });
+    } finally {
+      setAddingStarters(false);
+    }
   };
 
   const chipClass = (selected: boolean) =>
@@ -74,7 +119,7 @@ export default function SavedMealsLibrary() {
 
   return (
     <>
-      <div className="p-8">
+      <div className="p-4 sm:p-6 lg:p-8">
         <PageHeader
           title={copy.title}
           description={meals.length === 0 ? copy.savedMealsEmptyHint : copy.savedMealsSummary(meals.length)}
@@ -89,6 +134,7 @@ export default function SavedMealsLibrary() {
         />
 
         <NutritionTabs />
+        <BrowserImportBanner />
 
         {meals.length === 0 ? (
           <div className="flex flex-col items-center px-6 py-16 text-center">
@@ -97,10 +143,21 @@ export default function SavedMealsLibrary() {
             </div>
             <h2 className="mt-4 text-lg font-semibold text-card-foreground">{copy.noSavedMeals}</h2>
             <p className="mt-1 max-w-sm text-sm text-muted-foreground">{copy.noSavedMealsHint}</p>
-            <Link href="/nutrition/meals/new" className={`${primaryButtonClass} mt-6`}>
-              <Plus className="h-4 w-4" />
-              {copy.createFirstMeal}
-            </Link>
+            <div className="mt-6 flex flex-wrap justify-center gap-2">
+              <Link href="/nutrition/meals/new" className={primaryButtonClass}>
+                <Plus className="h-4 w-4" />
+                {copy.createFirstMeal}
+              </Link>
+              <button
+                type="button"
+                disabled={addingStarters}
+                onClick={() => void handleAddStarters()}
+                className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground shadow-sm transition-colors hover:bg-muted disabled:opacity-60"
+              >
+                {addingStarters && <Loader2 className="h-4 w-4 animate-spin" />}
+                {data.addStarterMeals}
+              </button>
+            </div>
           </div>
         ) : (
           <>
@@ -179,6 +236,9 @@ export default function SavedMealsLibrary() {
                           >
                             {meal.name}
                           </Link>
+                          {meal.createdBy !== author.uid && (
+                            <p className="text-xs text-muted-foreground">{data.byAnotherCoach}</p>
+                          )}
                         </td>
                         <td className="hidden px-3 py-3 text-muted-foreground sm:table-cell">
                           {meal.category ? copy[meal.category] : copy.noCategory}
@@ -211,21 +271,25 @@ export default function SavedMealsLibrary() {
                             label={copy.actionsFor(meal.name)}
                             items={[
                               {
-                                label: copy.edit,
+                                label: canEditLibraryDoc(meal.createdBy, author) ? copy.edit : data.open,
                                 icon: <Pencil className="h-4 w-4" />,
                                 onSelect: () => router.push(`/nutrition/meals/${meal.id}`),
                               },
                               {
                                 label: copy.duplicate,
                                 icon: <Copy className="h-4 w-4" />,
-                                onSelect: () => handleDuplicate(meal),
+                                onSelect: () => void handleDuplicate(meal),
                               },
-                              {
-                                label: copy.delete,
-                                icon: <Trash2 className="h-4 w-4" />,
-                                destructive: true,
-                                onSelect: () => handleDelete(meal),
-                              },
+                              ...(canEditLibraryDoc(meal.createdBy, author)
+                                ? [
+                                    {
+                                      label: copy.delete,
+                                      icon: <Trash2 className="h-4 w-4" />,
+                                      destructive: true,
+                                      onSelect: () => void handleDelete(meal),
+                                    },
+                                  ]
+                                : []),
                             ]}
                           />
                         </td>

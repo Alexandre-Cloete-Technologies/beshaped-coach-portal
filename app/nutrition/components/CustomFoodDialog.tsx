@@ -4,7 +4,8 @@ import { useEffect, useId, useState } from "react";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
 import { cn } from "@/lib/utils";
 import { type Food, formatKcal } from "../lib/foods";
-import { saveCustomFood, type CustomFood } from "../lib/customFoods";
+import { useSignedInCoach } from "@/lib/auth/AuthProvider";
+import { addFood, updateFood } from "../lib/foodItems";
 
 const CATEGORIES: Food["category"][] = ["Grains", "Protein", "Dairy", "Vegetables", "Fruit", "Fats", "Other"];
 
@@ -31,10 +32,10 @@ export default function CustomFoodDialog({
   onClose,
 }: {
   /** Editing this food; omit to add a new one. */
-  food?: CustomFood;
+  food?: Food;
   /** For a new food, e.g. what the coach searched for. */
   initialName?: string;
-  onSaved: (food: CustomFood) => void;
+  onSaved: (food: Food) => void;
   onClose: () => void;
 }) {
   const { locale } = useLocale();
@@ -54,6 +55,9 @@ export default function CustomFoodDialog({
     fat: food ? round(food.per100g.fat) : "",
   });
   const [showErrors, setShowErrors] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const author = useSignedInCoach();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -86,15 +90,15 @@ export default function CustomFoodDialog({
     setBasis(next);
   };
 
-  const save = () => {
+  const save = async () => {
+    if (saving) return;
     if (nameMissing || servingMissing) {
       setShowErrors(true);
       return;
     }
     const toPer100 = basis === "serving" && servingGrams ? 100 / servingGrams : 1;
     const calories = typedKcal ?? kcalFromMacros;
-    const saved = saveCustomFood({
-      id: food?.id,
+    const input = {
       name,
       category,
       per100g: {
@@ -104,8 +108,21 @@ export default function CustomFoodDialog({
         fat: fat * toPer100,
       },
       gramsPerPiece: servingGrams && servingGrams > 0 ? servingGrams : undefined,
-    });
-    onSaved(saved);
+    };
+    setSaving(true);
+    setSaveError(false);
+    try {
+      if (food) {
+        await updateFood(food.id, input);
+        onSaved({ ...food, ...input, name: input.name.trim() });
+      } else {
+        onSaved(await addFood(input, author));
+      }
+    } catch (error) {
+      console.error("Error saving food:", error);
+      setSaveError(true);
+      setSaving(false);
+    }
   };
 
   const fieldLabel = "mb-1.5 block text-xs font-medium text-muted-foreground";
@@ -130,7 +147,7 @@ export default function CustomFoodDialog({
           className="space-y-4 px-6 py-5"
           onSubmit={(e) => {
             e.preventDefault();
-            save();
+            void save();
           }}
         >
           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
@@ -247,6 +264,11 @@ export default function CustomFoodDialog({
             </p>
           )}
 
+          {saveError && (
+            <p role="alert" className="text-sm text-destructive">
+              {t.nutritionData.foodSaveFailed}
+            </p>
+          )}
           <div className="flex justify-end gap-3 border-t border-border pt-4">
             <button
               type="button"
@@ -257,7 +279,8 @@ export default function CustomFoodDialog({
             </button>
             <button
               type="submit"
-              className="h-10 rounded-lg bg-action px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-action-hover"
+              disabled={saving}
+              className="h-10 rounded-lg bg-action px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-action-hover disabled:opacity-60"
             >
               {copy.saveFood}
             </button>

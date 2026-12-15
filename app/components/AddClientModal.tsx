@@ -189,8 +189,8 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-border">
           <div>
-            <h2 className="text-lg font-semibold text-card-foreground">Add a New User</h2>
-            <p className="text-xs text-muted-foreground mt-0.5">Create a new user&apos;s profile</p>
+            <h2 className="text-lg font-semibold text-card-foreground">Add a client</h2>
+            <p className="text-xs text-muted-foreground mt-0.5">They sign in to the BeShaped app with this email and password</p>
           </div>
           <button
             onClick={onClose}
@@ -203,10 +203,10 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
         {/* Form */}
         <form onSubmit={handleSubmit} className="px-6 py-6">
           <div className="grid grid-cols-2 gap-x-5 gap-y-5">
-            {/* Username */}
+            {/* Full name (saved as displayName and username) */}
             <div>
               <label className="block text-xs font-medium text-card-foreground mb-2">
-                Username *
+                Full name *
               </label>
               <input
                 type="text"
@@ -215,14 +215,14 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
                 onChange={handleInputChange}
                 required
                 className="w-full h-11 px-3 rounded-lg border border-border bg-card text-sm text-card-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all"
-                placeholder="johndoe"
+                placeholder="Jane Doe"
               />
             </div>
 
             {/* Email */}
             <div>
               <label className="block text-xs font-medium text-card-foreground mb-2">
-                Email Address *
+                Email *
               </label>
               <input
                 type="email"
@@ -231,7 +231,7 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
                 onChange={handleInputChange}
                 required
                 className="w-full h-11 px-3 rounded-lg border border-border bg-card text-sm text-card-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all"
-                placeholder="john@example.com"
+                placeholder="jane@example.com"
               />
             </div>
 
@@ -269,7 +269,7 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
             {/* Phone Number */}
             <div>
               <label className="block text-xs font-medium text-card-foreground mb-2">
-                Phone Number
+                Phone number
               </label>
               <input
                 type="tel"
@@ -286,7 +286,7 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
               <>
                 <div>
                   <label className="block text-xs font-medium text-card-foreground mb-2">
-                    Assigned Coach
+                    Coach
                   </label>
                   <select
                     name="assignedCoach"
@@ -325,7 +325,7 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
             {/* Training Program */}
             <div>
               <label className="block text-xs font-medium text-card-foreground mb-2">
-                Training Program
+                Program
               </label>
               <select
                 name="currentProgram"
@@ -366,7 +366,7 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
             disabled={loading || !formData.username || !formData.email || !formData.password || formData.password.length < 6}
             className="h-10 px-5 rounded-lg bg-action text-white text-xs font-medium hover:bg-action-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {loading ? "Adding..." : "Add Client"}
+            {loading ? "Adding…" : "Add client"}
           </button>
         </div>
       </div>

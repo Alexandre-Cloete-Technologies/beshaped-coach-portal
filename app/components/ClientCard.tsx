@@ -6,6 +6,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { initialsOf } from "@/lib/initials";
 import { formatLastWorkout, type ClientActivity } from "@/lib/clientActivity";
 
 /** The card's three quick links: small outline buttons, a step less rounded than the card. */
@@ -92,15 +93,21 @@ export default function ClientCard({ client }: { client: ClientData }) {
               />
             ) : (
               <span className="text-white text-sm font-semibold">
-                {client.name
-                  .split(" ")
-                  .map((n) => n[0])
-                  .join("")}
+                {initialsOf(client.name)}
               </span>
             )}
           </div>
           <div>
-            <h3 className="font-semibold text-card-foreground">{client.name}</h3>
+            <h3 className="font-semibold text-card-foreground">
+              {/* A real link (keyboard, middle-click, new tab); the rest of the card opens the same page. */}
+              <Link
+                href={`/clients/${client.id}`}
+                onClick={(e) => e.stopPropagation()}
+                className="hover:underline focus-visible:underline focus-visible:outline-none"
+              >
+                {client.name}
+              </Link>
+            </h3>
             <p className="text-xs text-muted-foreground">
               {formatProgramInfo()}
             </p>
@@ -170,7 +177,7 @@ export default function ClientCard({ client }: { client: ClientData }) {
           href={`/clients/${client.id}?tab=workout-history`}
           className={cardLinkClass}
         >
-          Workout History
+          Workout history
         </Link>
         <Link
           href={`/clients/${client.id}?tab=progress`}

@@ -3,27 +3,51 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Copy, Pencil, Search, Trash2, UtensilsCrossed } from "lucide-react";
+import { Copy, Pencil, Search, Trash2, UserPlus, UtensilsCrossed } from "lucide-react";
+import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
 import PageHeader from "../components/PageHeader";
 import { buttonVariants } from "@/components/ui/button";
 import NutritionTabs from "./components/NutritionTabs";
 import RowMenu from "./components/RowMenu";
 import Toast, { useToast } from "./components/Toast";
+import NutritionDataGate from "./components/NutritionDataGate";
+import AssignPlanDialog from "./components/AssignPlanDialog";
+import BrowserImportBanner from "./components/BrowserImportBanner";
 import { MACRO_META, formatGrams, formatKcal, macrosForMeal, planDays, sumMacros } from "./lib/foods";
-import { StoredPlan, deletePlan, duplicatePlan, formatUpdated, listPlans, restorePlan } from "./lib/planStore";
+import { foodStore, useFoods } from "./lib/foodItems";
+import { canEditLibraryDoc } from "./lib/liveCollection";
+import { StoredPlan, deletePlan, duplicatePlan, formatUpdated, planStore, restorePlan, usePlans } from "./lib/planStore";
 
 const primaryButtonClass =
   "inline-flex shrink-0 items-center gap-2 rounded-lg bg-action px-4 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
 
-/** Client-only (reads localStorage on first render); load via next/dynamic with ssr: false. */
+/** The plan templates. Loaded from Firestore (foods too, for the totals); load via next/dynamic with ssr: false. */
 export default function NutritionLibrary() {
+  const plans = usePlans();
+  const foods = useFoods();
+  return (
+    <NutritionDataGate
+      snapshots={[plans, foods]}
+      onRetry={() => {
+        void planStore.ready();
+        void foodStore.ready();
+      }}
+    >
+      <NutritionLibraryContent plans={plans.items} />
+    </NutritionDataGate>
+  );
+}
+
+function NutritionLibraryContent({ plans }: { plans: StoredPlan[] }) {
   const router = useRouter();
   const { locale } = useLocale();
   const t = useMessages();
   const copy = t.nutrition;
-  const [plans, setPlans] = useState<StoredPlan[]>(listPlans);
+  const data = t.nutritionData;
+  const author = useSignedInCoach();
   const [query, setQuery] = useState("");
+  const [assigning, setAssigning] = useState<StoredPlan | null>(null);
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
 
   const rows = useMemo(() => {
@@ -37,32 +61,40 @@ export default function NutritionLibrary() {
       });
   }, [plans, query]);
 
-  const refresh = () => setPlans(listPlans());
-
-  const handleDelete = (plan: StoredPlan) => {
-    deletePlan(plan.id);
-    refresh();
+  const handleDelete = async (plan: StoredPlan) => {
+    try {
+      await deletePlan(plan.id);
+    } catch (error) {
+      console.error("Error deleting nutrition plan:", error);
+      showToast({ message: data.deleteFailed });
+      return;
+    }
     showToast({
       message: copy.deletedNamed(plan.name),
       action: {
         label: copy.undo,
-        onClick: () => {
-          restorePlan(plan);
-          refresh();
-        },
+        onClick: () =>
+          void restorePlan(plan).catch((error) => {
+            console.error("Error restoring nutrition plan:", error);
+            showToast({ message: data.restoreFailed });
+          }),
       },
     });
   };
 
-  const handleDuplicate = (plan: StoredPlan) => {
-    const duplicated = duplicatePlan(plan.id, copy.copySuffix);
-    refresh();
-    if (duplicated) showToast({ message: copy.createdNamed(duplicated.name) });
+  const handleDuplicate = async (plan: StoredPlan) => {
+    try {
+      await duplicatePlan(plan, copy.copySuffix, author);
+      showToast({ message: copy.createdNamed(`${plan.name} (${copy.copySuffix})`) });
+    } catch (error) {
+      console.error("Error duplicating nutrition plan:", error);
+      showToast({ message: copy.saveFailed });
+    }
   };
 
   return (
     <>
-      <div className="p-8">
+      <div className="p-4 sm:p-6 lg:p-8">
         <PageHeader
           title={copy.title}
           description={plans.length === 0 ? copy.emptyLibraryHint : copy.planSummary(plans.length)}
@@ -76,6 +108,7 @@ export default function NutritionLibrary() {
         />
 
         <NutritionTabs />
+        <BrowserImportBanner />
 
         {plans.length === 0 ? (
           <div className="flex flex-col items-center px-6 py-16 text-center">
@@ -146,6 +179,9 @@ export default function NutritionLibrary() {
                           {dayCount > 1 && (
                             <p className="text-xs text-muted-foreground">{t.nutritionExtra.dayTypesCount(dayCount)}</p>
                           )}
+                          {plan.createdBy !== author.uid && (
+                            <p className="text-xs text-muted-foreground">{data.byAnotherCoach}</p>
+                          )}
                         </td>
                         <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">{plan.meals.length}</td>
                         <td className="px-3 py-3 text-right tabular-nums font-medium text-card-foreground">
@@ -180,21 +216,30 @@ export default function NutritionLibrary() {
                             label={copy.actionsFor(plan.name)}
                             items={[
                               {
-                                label: copy.edit,
+                                label: canEditLibraryDoc(plan.createdBy, author) ? copy.edit : data.open,
                                 icon: <Pencil className="h-4 w-4" />,
                                 onSelect: () => router.push(`/nutrition/${plan.id}`),
                               },
                               {
-                                label: copy.duplicate,
-                                icon: <Copy className="h-4 w-4" />,
-                                onSelect: () => handleDuplicate(plan),
+                                label: data.assignToClient,
+                                icon: <UserPlus className="h-4 w-4" />,
+                                onSelect: () => setAssigning(plan),
                               },
                               {
-                                label: copy.delete,
-                                icon: <Trash2 className="h-4 w-4" />,
-                                destructive: true,
-                                onSelect: () => handleDelete(plan),
+                                label: copy.duplicate,
+                                icon: <Copy className="h-4 w-4" />,
+                                onSelect: () => void handleDuplicate(plan),
                               },
+                              ...(canEditLibraryDoc(plan.createdBy, author)
+                                ? [
+                                    {
+                                      label: copy.delete,
+                                      icon: <Trash2 className="h-4 w-4" />,
+                                      destructive: true,
+                                      onSelect: () => void handleDelete(plan),
+                                    },
+                                  ]
+                                : []),
                             ]}
                           />
                         </td>
@@ -208,6 +253,16 @@ export default function NutritionLibrary() {
         )}
       </div>
 
+      {assigning && (
+        <AssignPlanDialog
+          mode={{ kind: "pickClient", plan: assigning }}
+          onClose={() => setAssigning(null)}
+          onAssigned={(clientName) => {
+            setAssigning(null);
+            showToast({ message: data.assignedTo(assigning.name, clientName) });
+          }}
+        />
+      )}
       <Toast toast={toast} onDismiss={dismissToast} />
     </>
   );

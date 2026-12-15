@@ -188,8 +188,8 @@ export default function ExercisesPage() {
     <div className="min-h-screen bg-background">
       <Sidebar />
 
-      <main className="ml-[220px] min-h-screen">
-        <div className="p-8">
+      <main className="lg:ml-[220px] min-h-screen">
+        <div className="p-4 sm:p-6 lg:p-8">
           <PageHeader
             title="Exercises"
             description={`${totalExercises} exercises in your library`}

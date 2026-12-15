@@ -102,7 +102,7 @@ export default function ExerciseFormPage({
     <div className="min-h-dvh bg-background">
       <Sidebar />
 
-      <main className="ml-[220px] min-h-dvh">
+      <main className="lg:ml-[220px] min-h-dvh">
         <div className="w-full p-8">
           <PageHeader
             breadcrumbs={[{ label: "Exercises", href: "/exercises" }, { label: breadcrumbLabel }]}

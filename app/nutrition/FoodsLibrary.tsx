@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Apple, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { useSignedInCoach } from "@/lib/auth/AuthProvider";
+import { Apple, Download, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
 import PageHeader from "../components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -9,51 +10,114 @@ import NutritionTabs from "./components/NutritionTabs";
 import RowMenu from "./components/RowMenu";
 import Toast, { useToast } from "./components/Toast";
 import CustomFoodDialog from "./components/CustomFoodDialog";
-import { FOODS, type Food, foodName, formatGrams, formatKcal } from "./lib/foods";
-import { setCustomFoodArchived, type CustomFood } from "./lib/customFoods";
-import { useCustomFoods } from "./lib/useCustomFoods";
+import NutritionDataGate from "./components/NutritionDataGate";
+import { type Food, foodName, formatGrams, formatKcal } from "./lib/foods";
+import { canEditFood, foodStore, setFoodArchived, useFoods } from "./lib/foodItems";
+import { countMissingSystemFoods, loadSystemFoods } from "./lib/systemFoods";
 
 /**
- * The Foods tab: the coach's own foods (add, edit, delete), and the built-in list for reference. Meals in plans
- * and the meal library are built from both.
+ * The Foods tab: every food in the system. Coach foods (added by any coach) come first, then the shared system
+ * list. The author of a coach food, or an admin, can edit and delete it; system foods only admins. Deleting only
+ * archives, so plans and meals that use the food keep their numbers.
  */
 export default function FoodsLibrary() {
+  const foods = useFoods();
+  return (
+    <NutritionDataGate snapshots={[foods]} onRetry={() => void foodStore.ready()}>
+      <FoodsLibraryContent foods={foods.items} />
+    </NutritionDataGate>
+  );
+}
+
+function FoodsLibraryContent({ foods }: { foods: Food[] }) {
   const { locale } = useLocale();
   const t = useMessages();
   const copy = t.nutrition;
   const extra = t.nutritionExtra;
-  const custom = useCustomFoods();
+  const data = t.nutritionData;
+  const author = useSignedInCoach();
   const [query, setQuery] = useState("");
-  const [editing, setEditing] = useState<CustomFood | "new" | null>(null);
+  const [editing, setEditing] = useState<Food | "new" | null>(null);
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
 
   const matches = (f: Food) => {
     const q = query.trim().toLowerCase();
-    return !q || [f.name, f.nameAf, t.foodCategory[f.category]].some((v) => v.toLowerCase().includes(q));
+    return !q || [f.name, f.nameAf ?? "", t.foodCategory[f.category]].some((v) => v.toLowerCase().includes(q));
   };
-  const myFoods = useMemo(
-    () => custom.filter((f) => !f.archived && matches(f)).sort((a, b) => a.name.localeCompare(b.name)),
+  const active = foods.filter((f) => !f.archived);
+  const coachFoods = useMemo(
+    () => active.filter((f) => f.source === "coach" && matches(f)).sort((a, b) => a.name.localeCompare(b.name)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [custom, query, t]
+    [foods, query, t]
   );
-  const builtIn = useMemo(
-    () => FOODS.filter(matches).sort((a, b) => foodName(a, locale).localeCompare(foodName(b, locale))),
+  const systemFoods = useMemo(
+    () =>
+      active
+        .filter((f) => f.source === "system" && matches(f))
+        .sort((a, b) => foodName(a, locale).localeCompare(foodName(b, locale))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [query, locale, t]
+    [foods, query, locale, t]
   );
-  const activeCount = custom.filter((f) => !f.archived).length;
+  const coachCount = active.filter((f) => f.source === "coach").length;
+  const systemCount = active.length - coachCount;
 
-  const handleDelete = (food: CustomFood) => {
-    setCustomFoodArchived(food.id, true);
+  // Only an admin may add built-in foods, so only admins see the notice and button.
+  const missingSystemFoods = author.role === "admin" ? countMissingSystemFoods(foods) : 0;
+  const [loadingList, setLoadingList] = useState(false);
+  const handleLoadList = async () => {
+    setLoadingList(true);
+    try {
+      showToast({ message: data.systemFoodsLoaded(await loadSystemFoods(author)) });
+    } catch (error) {
+      console.error("Error loading the built-in food list:", error);
+      showToast({ message: data.systemFoodsFailed });
+    } finally {
+      setLoadingList(false);
+    }
+  };
+
+  const setArchived = async (food: Food, archived: boolean) => {
+    try {
+      await setFoodArchived(food.id, archived);
+      return true;
+    } catch (error) {
+      console.error("Error archiving food:", error);
+      showToast({ message: data.foodSaveFailed });
+      return false;
+    }
+  };
+
+  const handleDelete = async (food: Food) => {
+    if (!(await setArchived(food, true))) return;
     showToast({
       message: extra.foodDeleted(food.name),
-      action: { label: copy.undo, onClick: () => setCustomFoodArchived(food.id, false) },
+      action: { label: copy.undo, onClick: () => void setArchived(food, false) },
     });
   };
 
+  const actionsFor = (food: Food) =>
+    canEditFood(food, author) ? (
+      <RowMenu
+        label={copy.actionsFor(food.name)}
+        items={[
+          {
+            label: copy.edit,
+            icon: <Pencil className="h-4 w-4" />,
+            onSelect: () => setEditing(food),
+          },
+          {
+            label: copy.delete,
+            icon: <Trash2 className="h-4 w-4" />,
+            destructive: true,
+            onSelect: () => void handleDelete(food),
+          },
+        ]}
+      />
+    ) : null;
+
   return (
     <>
-      <div className="p-8">
+      <div className="p-4 sm:p-6 lg:p-8">
         <PageHeader
           title={copy.title}
           description={extra.foodsHint}
@@ -78,8 +142,8 @@ export default function FoodsLibrary() {
           />
         </div>
 
-        <h2 className="mb-3 text-lg font-semibold text-card-foreground">{extra.myFoods}</h2>
-        {activeCount === 0 ? (
+        <h2 className="mb-3 text-lg font-semibold text-card-foreground">{data.coachFoods(coachCount)}</h2>
+        {coachCount === 0 ? (
           <div className="mb-10 flex flex-col items-center px-6 py-10 text-center">
             <div className="flex h-12 w-12 items-center justify-center text-action">
               <Apple className="h-6 w-6" />
@@ -92,33 +156,24 @@ export default function FoodsLibrary() {
             </Button>
           </div>
         ) : (
-          <FoodTable
-            foods={myFoods}
-            emptyText={copy.noFoodsMatch(query)}
-            renderActions={(food) => (
-              <RowMenu
-                label={copy.actionsFor(food.name)}
-                items={[
-                  {
-                    label: copy.edit,
-                    icon: <Pencil className="h-4 w-4" />,
-                    onSelect: () => setEditing(food as CustomFood),
-                  },
-                  {
-                    label: copy.delete,
-                    icon: <Trash2 className="h-4 w-4" />,
-                    destructive: true,
-                    onSelect: () => handleDelete(food as CustomFood),
-                  },
-                ]}
-              />
-            )}
-            className="mb-10"
-          />
+          <FoodTable foods={coachFoods} emptyText={copy.noFoodsMatch(query)} renderActions={actionsFor} className="mb-10" />
         )}
 
-        <h2 className="mb-3 text-lg font-semibold text-card-foreground">{extra.builtInFoods(FOODS.length)}</h2>
-        <FoodTable foods={builtIn} emptyText={copy.noFoodsMatch(query)} />
+        <h2 className="mb-3 text-lg font-semibold text-card-foreground">{extra.builtInFoods(systemCount)}</h2>
+        {(missingSystemFoods > 0 || loadingList) && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-4 shadow-sm">
+            <p className="text-sm text-muted-foreground">{data.systemFoodsMissing(missingSystemFoods)}</p>
+            <Button onClick={() => void handleLoadList()} disabled={loadingList}>
+              <Download />
+              {loadingList ? data.loadingSystemFoods : data.loadSystemFoods}
+            </Button>
+          </div>
+        )}
+        <FoodTable
+          foods={systemFoods}
+          emptyText={systemCount === 0 ? data.noSystemFoods : copy.noFoodsMatch(query)}
+          renderActions={author.role === "admin" ? actionsFor : undefined}
+        />
       </div>
 
       {editing && (

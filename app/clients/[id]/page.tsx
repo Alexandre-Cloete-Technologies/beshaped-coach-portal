@@ -1,489 +1,395 @@
 "use client";
 
-import { 
-  ArrowLeft, 
-  Mail, 
-  Phone, 
-  LayoutGrid,
-  History,
-  TrendingUp,
-  Apple,
-  Settings,
-  Dumbbell,
-  BookOpen,
-} from "lucide-react";
-import Sidebar from "../../components/Sidebar";
-import Link from "next/link";
+import { Suspense, useEffect, useState } from "react";
 import Image from "next/image";
-import { useEffect, useState } from "react";
-import { doc, getDoc } from "firebase/firestore";
+import Link from "next/link";
+import { usePathname, useParams, useRouter, useSearchParams } from "next/navigation";
+import { collection, doc, getDoc, getDocs, query, where, type DocumentData, type DocumentReference } from "firebase/firestore";
+import { Loader2, Mail, Phone, UserX } from "lucide-react";
 import { db } from "@/lib/firebase";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { isClientInScope } from "@/lib/coachScope";
-import { useParams, useSearchParams } from "next/navigation";
 import { profilePhotoUrl } from "@/lib/profilePhoto";
-import {
-  getClientProfilePhotoUrl,
-  setClientProfilePhotoUrl,
-} from "@/lib/clientProfilePhotoCache";
+import { getClientProfilePhotoUrl, setClientProfilePhotoUrl } from "@/lib/clientProfilePhotoCache";
+import { initialsOf } from "@/lib/initials";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import Sidebar from "../../components/Sidebar";
+import Breadcrumbs from "../../components/Breadcrumbs";
+import Overview from "./Overview";
 import WorkoutHistory from "./WorkoutHistory";
 import Progress from "./Progress";
 import ClientPrograms from "./ClientPrograms";
 import Nutrition from "./Nutrition";
+import { useBodyWeightLogs, useClientWorkoutLogs, toDate } from "./lib/clientLogs";
+import { useClientFormats } from "./lib/formats";
 
-const tabs = [
-  { id: "overview", label: "Overview", icon: LayoutGrid },
-  { id: "workout-history", label: "Workout History", icon: History },
-  { id: "progress", label: "Progress", icon: TrendingUp },
-  { id: "programs", label: "Programs", icon: BookOpen },
-  { id: "nutrition", label: "Nutrition", icon: Apple },
-  { id: "settings", label: "Settings", icon: Settings },
-] as const;
+const TABS = ["overview", "workout-history", "progress", "programs", "nutrition"] as const;
+export type ClientTab = (typeof TABS)[number];
 
-const TAB_IDS = new Set<string>(tabs.map((t) => t.id));
-type TabId = (typeof tabs)[number]["id"];
-
-/** Fields read from a `programs` document when resolving `currentProgram` */
-type ProgramDoc = {
-  name?: string;
-  programName?: string;
-};
-
-interface ClientView {
+/** What the page knows about the client from their `users` doc. */
+export interface ClientProfile {
   id: string;
   name: string;
-  email: string;
-  phone: string;
-  /** Firestore `profilePhoto` download URL, or `""` for initials. */
-  profilePhoto: string;
-  avatarGradient: string;
-  isOnline: boolean;
-  memberSince: string;
-  streak: number;
-  currentProgram: string;
-  stats: {
-    totalWorkouts: number;
-    currentStreak: number;
-    longestStreak: number;
-  };
+  email: string | null;
+  phone: string | null;
+  photoUrl: string;
+  memberSince: Date | null;
   goals: string | null;
-  currentDay: number;
-  currentWeek: number;
-  currentPhase: number;
+  /** The program doc id behind `users.currentProgram` (a reference), or null. */
+  currentProgramId: string | null;
+  currentProgramName: string | null;
+  /** The program the client sees as theirs in the app, which isn't always `currentProgram` (see resolveActiveProgram). */
+  activeProgram: ActiveProgram | null;
 }
 
-const DETAIL_AVATAR_PX = 96;
-
-function ClientDetailHeaderAvatar({
-  name,
-  photoUrl,
-  avatarGradient,
-  isOnline,
-}: {
+/**
+ * How the app picked the client's program: `current` = the coach's current program; `listed` = no usable current
+ * program, so the first one on their list; `free` = nothing assigned, so the first free program.
+ */
+export interface ActiveProgram {
+  id: string;
   name: string;
-  photoUrl: string;
-  avatarGradient: string;
-  isOnline: boolean;
-}) {
-  // The URL that failed to load; a new photo URL gets a fresh attempt.
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const trimmed = photoUrl?.trim() ?? "";
-  const show = trimmed.length > 0 && failedUrl !== trimmed;
+  source: "current" | "listed" | "free";
+}
 
+/** A program id from an id string or a DocumentReference (the app's `programIdOf`). */
+function programIdOf(item: unknown): string | null {
+  if (typeof item === "string") return item.trim() || null;
+  const id = (item as { id?: unknown } | null)?.id;
+  return typeof id === "string" && id ? id : null;
+}
+
+/**
+ * The program the app shows as the client's, by the app's rule (`resolveActiveProgramId` in beshaped-app's
+ * lib/active-program-progress.ts): `currentProgram` when it is on their `availablePrograms` list, else the first program
+ * on that list, else the first free program.
+ */
+async function resolveActiveProgram(data: DocumentData): Promise<ActiveProgram | null> {
+  const listed = (Array.isArray(data.availablePrograms) ? data.availablePrograms : [])
+    .map(programIdOf)
+    .filter((id: string | null): id is string => Boolean(id));
+  const current = programIdOf(data.currentProgram);
+  let id: string | null = null;
+  let source: ActiveProgram["source"] = "current";
+  let name: string | null = null;
+  if (current && listed.includes(current)) id = current;
+  else if (listed.length) [id, source] = [listed[0], "listed"];
+  else {
+    const free = await getDocs(query(collection(db, "programs"), where("accessType", "==", "free")));
+    const first = free.docs[0];
+    if (!first) return null;
+    [id, source, name] = [first.id, "free", first.data().name ?? null];
+  }
+  if (name == null) {
+    const program = (await getDoc(doc(db, "programs", id))).data();
+    if (!program) return null;
+    name = program.name || program.programName || null;
+  }
+  return { id, name: name || "Program", source };
+}
+
+type Load = { status: "loading" } | { status: "missing" } | { status: "error" } | { status: "ready"; client: ClientProfile };
+
+async function loadClient(clientId: string, scope: Parameters<typeof isClientInScope>[0]): Promise<Load> {
+  const snap = await getDoc(doc(db, "users", clientId));
+  // Another coach's client looks the same as a missing one; the tabs only mount for a client in scope.
+  if (!snap.exists() || !isClientInScope(scope, snap.data())) return { status: "missing" };
+  const data = snap.data();
+
+  let currentProgramId: string | null = null;
+  let currentProgramName: string | null = null;
+  const current = data.currentProgram as DocumentReference | string | undefined | null;
+  if (current && typeof current === "object" && "id" in current) {
+    currentProgramId = current.id;
+    try {
+      const programSnap = await getDoc(current);
+      const program = programSnap.data() as { name?: string; programName?: string } | undefined;
+      currentProgramName = program?.name || program?.programName || null;
+    } catch (error) {
+      console.error("Error loading the current program:", error);
+    }
+  } else if (typeof current === "string" && current.trim() && current !== "No Program") {
+    // Legacy: a program name stored as text, with no doc behind it.
+    currentProgramName = current.trim();
+  }
+
+  let activeProgram: ActiveProgram | null = null;
+  try {
+    activeProgram = await resolveActiveProgram(data);
+  } catch (error) {
+    console.error("Error working out the client's program in the app:", error);
+  }
+
+  const photoUrl = profilePhotoUrl(data.profilePhoto);
+  if (photoUrl) setClientProfilePhotoUrl(snap.id, photoUrl);
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+  return {
+    status: "ready",
+    client: {
+      id: snap.id,
+      name: text(data.displayName) || text(data.username) || text(data.email) || "Client",
+      email: text(data.email),
+      phone: text(data.phoneNumber),
+      photoUrl,
+      memberSince: toDate(data.createdAt),
+      goals: data.goals == null || data.goals === "" ? null : String(data.goals),
+      currentProgramId,
+      currentProgramName,
+      activeProgram,
+    },
+  };
+}
+
+export default function ClientDetailPage() {
   return (
-    <div className="relative">
-      <div
-        className={`w-24 h-24 rounded-2xl flex-shrink-0 overflow-hidden ${
-          show
-            ? "bg-muted"
-            : `${avatarGradient} flex items-center justify-center`
-        }`}
-      >
-        {show ? (
-          <Image
-            src={trimmed}
-            alt={`${name} profile photo`}
-            width={DETAIL_AVATAR_PX}
-            height={DETAIL_AVATAR_PX}
-            className="h-full w-full object-cover"
-            onError={() => setFailedUrl(trimmed)}
-            unoptimized
-          />
-        ) : (
-          <span className="text-white text-2xl font-semibold">
-            {name
-              .split(" ")
-              .map((n) => n[0])
-              .join("")}
-          </span>
-        )}
-      </div>
-      {isOnline && (
-        <div className="absolute bottom-1 right-1 w-5 h-5 bg-emerald-500 border-4 border-card rounded-full" />
-      )}
+    <div className="min-h-dvh bg-background">
+      <Sidebar />
+      <main className="lg:ml-[220px] min-h-dvh">
+        <div className="w-full p-8">
+          <Suspense fallback={null}>
+            <ClientDetail />
+          </Suspense>
+        </div>
+      </main>
     </div>
   );
 }
 
-export default function ClientDetailPage() {
+function ClientDetail() {
   const { uid, role } = useSignedInCoach();
   const params = useParams();
-  const searchParams = useSearchParams();
   const clientId = params?.id as string;
-  const [activeTab, setActiveTab] = useState("overview");
-  const [visitedTabs, setVisitedTabs] = useState<Set<string>>(new Set(["overview"]));
-
-  const [client, setClient] = useState<ClientView | null>(null);
-
-  const handleTabChange = (tabId: string) => {
-    setActiveTab(tabId);
-    setVisitedTabs((prev) => new Set(prev).add(tabId));
-  };
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const cachedHeaderPhoto = clientId ? getClientProfilePhotoUrl(clientId) : null;
-
-  // Open the tab named in ?tab= when the link changes. Done during render (React's pattern for adjusting state
-  // when an input changes), not in an effect, so the page doesn't render the old tab first.
-  const tabParam = searchParams.get("tab");
-  const [syncedTabParam, setSyncedTabParam] = useState<string | null>(null);
-  if (tabParam !== syncedTabParam) {
-    setSyncedTabParam(tabParam);
-    if (tabParam && TAB_IDS.has(tabParam)) {
-      setActiveTab(tabParam as TabId);
-      setVisitedTabs((prev) => new Set(prev).add(tabParam));
-    }
-  }
+  const t = useMessages();
+  const copy = t.clientDetail;
+  const [reloadKey, setReloadKey] = useState(0);
+  // A result counts only for the client (and retry) it was loaded for, so another id shows loading straight away.
+  const key = `${clientId}:${uid}:${reloadKey}`;
+  const [result, setResult] = useState<{ key: string; load: Load } | null>(null);
+  const load: Load = result?.key === key ? result.load : { status: "loading" };
 
   useEffect(() => {
-    const fetchClient = async () => {
-      if (!clientId) return;
-
-      try {
-        setLoading(true);
-        const clientDoc = await getDoc(doc(db, "users", clientId));
-        
-        // Another coach's client looks the same as a missing one. The tabs below (history,
-        // nutrition, progress, programs) only mount once `client` is set, so they never load for it.
-        if (clientDoc.exists() && isClientInScope({ uid, role }, clientDoc.data())) {
-          const data = clientDoc.data();
-          
-          // Serialize and deserialize to remove all Firestore references
-          const serializedData = JSON.parse(JSON.stringify(data));
-          
-          // Properly extract stats to avoid Firestore object references
-          const stats = {
-            totalWorkouts: serializedData.stats?.totalWorkouts || 0,
-            currentStreak: serializedData.stats?.currentStreak || 0,
-            longestStreak: serializedData.stats?.longestStreak || 0,
-          };
-          
-          // Fetch program name if currentProgram is a reference
-          let programName = "No Program";
-          if (data.currentProgram) {
-            try {
-              // Check if it's a DocumentReference
-              if (data.currentProgram.path) {
-                // It's a reference, fetch the document
-                const programDoc = await getDoc(data.currentProgram);
-                if (programDoc.exists()) {
-                  const programData = programDoc.data() as ProgramDoc;
-                  programName = programData.name || programData.programName || "Unknown Program";
-                }
-              } else if (typeof data.currentProgram === 'string') {
-                // It's already a string
-                programName = data.currentProgram;
-              }
-            } catch (err) {
-              console.error("Error fetching program:", err);
-              programName = "Unknown Program";
-            }
-          }
-          
-          // Fetch user program progress
-          let programProgress = {
-            currentDay: 0,
-            currentWeek: 0,
-            currentPhase: 0
-          };
-          
-          try {
-            const { collection, query, where, getDocs, limit } = await import("firebase/firestore");
-            const q = query(
-              collection(db, "userPrograms"), 
-              where("userId", "==", clientDoc.id),
-              limit(1)
-            );
-            const querySnapshot = await getDocs(q);
-            if (!querySnapshot.empty) {
-              const progData = querySnapshot.docs[0].data();
-              programProgress = {
-                currentDay: progData.currentDay || 0,
-                currentWeek: progData.currentWeek || 0,
-                currentPhase: progData.currentPhase || 0
-              };
-            }
-          } catch (err) {
-            console.error("Error fetching user program progress:", err);
-          }
-          
-          const g = serializedData.goals;
-          const goals: string | null =
-            g == null || g === "" ? null : typeof g === "string" ? g : String(g);
-
-          const p = profilePhotoUrl(data.profilePhoto);
-          if (p) setClientProfilePhotoUrl(clientDoc.id, p);
-
-          setClient({
-            id: clientDoc.id,
-            name: serializedData.displayName || serializedData.username || "Unknown User",
-            email: serializedData.email || "No email",
-            phone: serializedData.phoneNumber || "No Phone Number Stored",
-            profilePhoto: p,
-            avatarGradient: `bg-gradient-to-br from-${['rose', 'purple', 'emerald', 'amber', 'blue'][clientId.charCodeAt(0) % 5]}-400 to-${['pink', 'purple', 'teal', 'orange', 'indigo'][clientId.charCodeAt(0) % 5]}-600`,
-            isOnline: false,
-            memberSince: data.createdAt ? new Date(data.createdAt.toDate()).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : "Unknown",
-            streak: stats.currentStreak,
-            currentProgram: programName,
-            stats: stats,
-            goals,
-            ...programProgress,
-          });
-          setError(null);
-        } else {
-          setError("Client not found");
-        }
-      } catch (err) {
-        console.error("Error fetching client:", err);
-        setError("Failed to load client data");
-      } finally {
-        setLoading(false);
-      }
+    let cancelled = false;
+    loadClient(clientId, { uid, role })
+      .then((loaded) => !cancelled && setResult({ key, load: loaded }))
+      .catch((error) => {
+        console.error("Error loading client:", error);
+        if (!cancelled) setResult({ key, load: { status: "error" } });
+      });
+    return () => {
+      cancelled = true;
     };
+  }, [clientId, uid, role, key]);
 
-    fetchClient();
-  }, [clientId, uid, role]);
-
-  if (loading) {
-    if (cachedHeaderPhoto) {
-      return (
-        <div className="min-h-screen bg-background">
-          <Sidebar />
-          <main className="ml-[220px] min-h-screen">
-            <div className="p-4">
-              <Link
-                href="/clients"
-                className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-6 transition-colors"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                Back to Clients
-              </Link>
-              <div className="bg-card rounded-xl border border-border shadow-sm p-6 mb-6">
-                <div className="flex items-start gap-4">
-                  <ClientDetailHeaderAvatar
-                    name="User"
-                    photoUrl={cachedHeaderPhoto}
-                    avatarGradient="bg-gradient-to-br from-slate-400 to-slate-600"
-                    isOnline={false}
-                  />
-                  <div>
-                    <h1 className="text-2xl font-semibold text-foreground mb-1">
-                      Loading client…
-                    </h1>
-                    <p className="text-sm text-muted-foreground">Fetching info…</p>
-                  </div>
-                </div>
-              </div>
-              <div className="flex flex-col items-center justify-center py-12 text-center">
-                <div className="animate-spin rounded-full h-10 w-10 border-2 border-primary border-t-transparent mb-3" />
-                <p className="text-muted-foreground text-sm">Loading client…</p>
-              </div>
-            </div>
-          </main>
-        </div>
-      );
-    }
+  if (load.status === "loading") {
+    const cachedPhoto = getClientProfilePhotoUrl(clientId);
     return (
-      <div className="min-h-screen bg-background">
-        <Sidebar />
-        <main className="ml-[220px] min-h-screen flex items-center justify-center">
-          <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
-            <p className="text-muted-foreground">Loading client...</p>
+      <>
+        <Breadcrumbs items={[{ label: t.nav.clients, href: "/clients" }, { label: copy.loadingClient }]} />
+        <div className="flex items-center gap-4">
+          {cachedPhoto ? (
+            <Avatar name="" photoUrl={cachedPhoto} />
+          ) : (
+            <div className="h-14 w-14 animate-pulse rounded-full bg-muted" />
+          )}
+          <div className="space-y-2">
+            <div className="h-7 w-48 animate-pulse rounded-md bg-muted" />
+            <div className="h-4 w-72 animate-pulse rounded-md bg-muted" />
           </div>
-        </main>
-      </div>
+        </div>
+        <p className="mt-16 flex items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+          {copy.loadingClient}
+        </p>
+      </>
     );
   }
 
-  if (error || !client) {
+  if (load.status !== "ready") {
+    const missing = load.status === "missing";
     return (
-      <div className="min-h-screen bg-background">
-        <Sidebar />
-        <main className="ml-[220px] min-h-screen flex items-center justify-center">
-          <div className="text-center">
-            <p className="text-red-500 mb-4">{error || "Client not found"}</p>
-            <Link 
-              href="/clients"
-              className="text-beshaped-dark-green hover:text-beshaped-green font-medium"
-            >
-              ← Back to Clients
+      <>
+        <Breadcrumbs items={[{ label: t.nav.clients, href: "/clients" }, { label: missing ? copy.notFoundTitle : copy.loadFailedTitle }]} />
+        <div className="mx-auto mt-16 flex max-w-md flex-col items-center rounded-xl border border-border bg-card px-6 py-10 text-center shadow-sm">
+          <UserX className="h-8 w-8 text-muted-foreground" aria-hidden />
+          <h1 className="mt-3 text-lg font-semibold text-foreground">{missing ? copy.notFoundTitle : copy.loadFailedTitle}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{missing ? copy.notFoundHint : copy.loadFailedHint}</p>
+          <div className="mt-5 flex gap-2">
+            {!missing && (
+              <button type="button" className={buttonVariants({ variant: "outline" })} onClick={() => setReloadKey((k) => k + 1)}>
+                {copy.retry}
+              </button>
+            )}
+            <Link href="/clients" className={buttonVariants()}>
+              {copy.backToClients}
             </Link>
           </div>
-        </main>
-      </div>
+        </div>
+      </>
     );
   }
 
+  return <ClientWorkspace client={load.client} />;
+}
+
+function Avatar({ name, photoUrl }: { name: string; photoUrl: string }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (photoUrl && failedUrl !== photoUrl) {
+    return (
+      <Image
+        src={photoUrl}
+        alt=""
+        width={56}
+        height={56}
+        unoptimized
+        onError={() => setFailedUrl(photoUrl)}
+        className="h-14 w-14 shrink-0 rounded-full bg-muted object-cover"
+      />
+    );
+  }
   return (
-    <div className="min-h-screen bg-background">
-      <Sidebar />
-
-      <main className="ml-[220px] min-h-screen">
-        <div className="p-4">
-          {/* Back Button */}
-          <Link 
-            href="/clients"
-            className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-6 transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back to Clients
-          </Link>
-
-          {/* Header Card */}
-          <div className="bg-card rounded-xl border border-border shadow-sm p-6 mb-6">
-            <div className="flex items-start justify-between mb-6">
-              <div className="flex items-start gap-4">
-                {/* Avatar */}
-                <ClientDetailHeaderAvatar
-                  name={client.name}
-                  photoUrl={client.profilePhoto}
-                  avatarGradient={client.avatarGradient}
-                  isOnline={client.isOnline}
-                />
-
-                {/* Client Info */}
-                <div>
-                  <h1 className="text-2xl font-bold text-foreground mb-2">{String(client.name)}</h1>
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <Mail className="w-4 h-4" />
-                      {String(client.email)}
-                    </div>
-                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <Phone className="w-4 h-4" />
-                      {String(client.phone)}
-                    </div>
-                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <span className="inline-flex items-center   ">
-                        Member since {String(client.memberSince)}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-            </div>
-
-            {/* Tabs */}
-            <div className="flex items-center gap-1 border-t border-border pt-3">
-              {/* Settings stays hidden until it has content (no "coming soon" tab). */}
-              {tabs.filter((tab) => tab.id !== "settings").map((tab) => {
-                const Icon = tab.icon;
-                const isActive = tab.id === activeTab;
-                return (
-                  <button
-                    key={tab.id}
-                    onClick={() => handleTabChange(tab.id)}
-                    className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                      isActive
-                        ? "bg-beshaped-green/10 text-beshaped-dark-green dark:bg-beshaped-green/15 dark:text-beshaped-green"
-                        : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Tab Content - heavy tabs stay mounted once visited to avoid re-fetch on tab switch */}
-          {visitedTabs.has("workout-history") && (
-            <div style={{ display: activeTab === "workout-history" ? "block" : "none" }}>
-              <WorkoutHistory />
-            </div>
-          )}
-          {visitedTabs.has("progress") && (
-            <div style={{ display: activeTab === "progress" ? "block" : "none" }}>
-              <Progress clientId={clientId} />
-            </div>
-          )}
-          {visitedTabs.has("programs") && (
-            <div style={{ display: activeTab === "programs" ? "block" : "none" }}>
-              <ClientPrograms clientId={clientId} />
-            </div>
-          )}
-          {visitedTabs.has("nutrition") && (
-            <div style={{ display: activeTab === "nutrition" ? "block" : "none" }}>
-              <Nutrition clientId={clientId} />
-            </div>
-          )}
-          {activeTab === "overview" && (
-            /* Main Content Grid */
-            <div className="grid grid-cols-3 gap-6">
-              {/* Left Column - Main Content */}
-              <div className="col-span-2 space-y-6">
-                {/* Current Program */}
-                <div className="bg-card rounded-xl border border-border shadow-sm p-5">
-                  <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-lg font-semibold text-foreground">Current Program</h2>
-                  </div>
-
-                  <div className="flex items-center gap-4 p-4 bg-gray-50 dark:bg-gray-800/50 rounded-lg">
-                    <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center flex-shrink-0">
-                      <Dumbbell className="w-8 h-8 text-white" />
-                    </div>
-                    <div className="flex-1">
-                      <h3 className="text-lg font-semibold text-foreground mb-1">
-                        {String(client.currentProgram)}
-                      </h3>
-                      {client.goals && (
-                        <div className="mt-2 text-sm">
-                           <span className="text-muted-foreground">Goals: </span>
-                           <span className="font-medium text-foreground">{client.goals}</span>
-                         </div>
-                      )}
-                      
-                      {(client.currentDay || client.currentWeek || client.currentPhase) && (
-                        <div className="mt-1 text-sm text-muted-foreground">
-                          {[
-                            client.currentPhase && `Phase ${client.currentPhase}`,
-                            client.currentWeek && `Week ${client.currentWeek}`,
-                            client.currentDay && `Day ${client.currentDay}`
-                          ].filter(Boolean).join(" • ")}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Stats Row - Placeholder */}
-                {/* <div className="bg-card rounded-xl border border-border shadow-sm p-5">
-                  <h2 className="text-lg font-semibold text-foreground mb-4">Stats & Activity</h2>
-                  <p className="text-sm text-muted-foreground">
-                    Workout stats, nutrition logs, and activity tracking coming soon...
-                  </p>
-                </div> */}
-              </div>
-
-              
-            </div>
-          )}
-        </div>
-      </main>
+    <div
+      className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-beshaped-green/10 text-lg font-semibold text-beshaped-dark-green dark:text-beshaped-green"
+      aria-hidden
+    >
+      {initialsOf(name)}
     </div>
+  );
+}
+
+/** The loaded client: header, tabs, and the tab panels. Owns the logs the tabs share, loaded once. */
+function ClientWorkspace({ client }: { client: ClientProfile }) {
+  const t = useMessages();
+  const copy = t.clientDetail;
+  const f = useClientFormats();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const workoutLogs = useClientWorkoutLogs(client.id);
+  const weights = useBodyWeightLogs(client.id);
+  const [profile, setProfile] = useState(client);
+
+  // After the coach changes the client's programs, work out again which one the app shows them.
+  const refreshActiveProgram = () => {
+    getDoc(doc(db, "users", client.id))
+      .then((snap) => resolveActiveProgram(snap.data() ?? {}))
+      .then((activeProgram) => setProfile((p) => ({ ...p, activeProgram })))
+      .catch((error) => console.error("Error working out the client's program in the app:", error));
+  };
+
+  // The open tab lives in the URL (?tab=), so a refresh, the back button and a shared link all keep it.
+  const tabParam = searchParams.get("tab");
+  const activeTab: ClientTab = TABS.includes(tabParam as ClientTab) ? (tabParam as ClientTab) : "overview";
+  const selectTab = (tab: ClientTab) => {
+    router.replace(tab === "overview" ? pathname : `${pathname}?tab=${tab}`, { scroll: false });
+  };
+
+  // Heavy tabs stay mounted once opened, so switching back doesn't load them again.
+  const [visited, setVisited] = useState<Set<ClientTab>>(() => new Set([activeTab]));
+  if (!visited.has(activeTab)) setVisited(new Set(visited).add(activeTab));
+
+  useEffect(() => {
+    document.title = `${profile.name} · ${t.nav.clients} · BeShaped Coach Portal`;
+  }, [profile.name, t.nav.clients]);
+
+  const tabLabels: Record<ClientTab, string> = {
+    overview: copy.tabs.overview,
+    "workout-history": copy.tabs.workoutHistory,
+    progress: copy.tabs.progress,
+    programs: copy.tabs.programs,
+    nutrition: copy.tabs.nutrition,
+  };
+
+  const panel = (tab: ClientTab, node: React.ReactNode) =>
+    visited.has(tab) && (
+      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} hidden={activeTab !== tab}>
+        {node}
+      </div>
+    );
+
+  return (
+    <>
+      <Breadcrumbs items={[{ label: t.nav.clients, href: "/clients" }, { label: profile.name }]} />
+
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div className="flex min-w-0 items-center gap-4">
+          <Avatar name={profile.name} photoUrl={profile.photoUrl} />
+          <div className="min-w-0">
+            <h1 className="truncate text-3xl font-semibold tracking-tight text-foreground">{profile.name}</h1>
+            <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+              {profile.email && (
+                <a href={`mailto:${profile.email}`} className="inline-flex items-center gap-1.5 hover:text-foreground">
+                  <Mail className="h-3.5 w-3.5" aria-hidden />
+                  {profile.email}
+                </a>
+              )}
+              {profile.phone && (
+                <a href={`tel:${profile.phone}`} className="inline-flex items-center gap-1.5 hover:text-foreground">
+                  <Phone className="h-3.5 w-3.5" aria-hidden />
+                  {profile.phone}
+                </a>
+              )}
+              {profile.memberSince && <span>{copy.clientSince(f.monthYear(profile.memberSince))}</span>}
+            </p>
+          </div>
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <button type="button" className={buttonVariants({ variant: "outline" })} onClick={() => selectTab("programs")}>
+            {copy.assignProgram}
+          </button>
+          <button type="button" className={buttonVariants({ variant: "outline" })} onClick={() => selectTab("nutrition")}>
+            {copy.nutritionPlan}
+          </button>
+        </div>
+      </div>
+
+      <div role="tablist" aria-label={copy.sectionsLabel} className="mb-6 mt-6 flex gap-6 overflow-x-auto overflow-y-hidden border-b border-border">
+        {TABS.map((tab) => {
+          const active = tab === activeTab;
+          return (
+            <button
+              key={tab}
+              id={`tab-${tab}`}
+              role="tab"
+              type="button"
+              aria-selected={active}
+              aria-controls={`panel-${tab}`}
+              onClick={() => selectTab(tab)}
+              className={cn(
+                "-mb-px whitespace-nowrap border-b-2 pb-2.5 pt-1 text-sm font-medium transition-colors",
+                active
+                  ? "border-beshaped-dark-green text-foreground"
+                  : "border-transparent text-muted-foreground hover:border-border hover:text-foreground"
+              )}
+            >
+              {tabLabels[tab]}
+            </button>
+          );
+        })}
+      </div>
+
+      {panel(
+        "overview",
+        <Overview client={profile} workoutLogs={workoutLogs} weights={weights} onSelectTab={selectTab} />
+      )}
+      {panel("workout-history", <WorkoutHistory workoutLogs={workoutLogs} />)}
+      {panel("progress", <Progress clientId={profile.id} workoutLogs={workoutLogs} weights={weights} />)}
+      {panel(
+        "programs",
+        <ClientPrograms
+          client={profile}
+          workoutLogs={workoutLogs}
+          onCurrentProgramChange={(id, name) => {
+            setProfile((p) => ({ ...p, currentProgramId: id, currentProgramName: name }));
+            workoutLogs.reload();
+            refreshActiveProgram();
+          }}
+          onProgramsChange={refreshActiveProgram}
+        />
+      )}
+      {panel("nutrition", <Nutrition clientId={profile.id} clientName={profile.name} />)}
+    </>
   );
 }

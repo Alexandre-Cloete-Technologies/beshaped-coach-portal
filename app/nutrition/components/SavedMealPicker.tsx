@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
 import { formatGrams, formatKcal, macrosForMeal } from "../lib/foods";
-import { MEAL_CATEGORIES, MealCategory, SavedMeal, listSavedMeals } from "../lib/savedMeals";
+import { MEAL_CATEGORIES, MealCategory, SavedMeal, useSavedMeals } from "../lib/savedMeals";
 
 interface SavedMealPickerProps {
   onSelect: (meal: SavedMeal) => void;
@@ -14,7 +14,8 @@ interface SavedMealPickerProps {
 }
 
 export default function SavedMealPicker({ onSelect, onClose, placement = "below" }: SavedMealPickerProps) {
-  const [meals] = useState(listSavedMeals);
+  const library = useSavedMeals();
+  const meals = library.items;
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<MealCategory | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -23,6 +24,9 @@ export default function SavedMealPicker({ onSelect, onClose, placement = "below"
   const listId = useId();
   const { locale } = useLocale();
   const copy = useMessages().nutrition;
+  const data = useMessages().nutritionData;
+  const loadingText = data.loading;
+  const loadFailed = data.loadFailed;
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -69,7 +73,7 @@ export default function SavedMealPicker({ onSelect, onClose, placement = "below"
         : "border-border bg-card text-foreground hover:bg-muted"
     }`;
 
-  if (meals.length === 0) {
+  if (meals.length === 0 || library.status !== "ready") {
     return (
       <div
         ref={rootRef}
@@ -77,7 +81,11 @@ export default function SavedMealPicker({ onSelect, onClose, placement = "below"
           placement === "above" ? "bottom-full mb-2" : "top-full mt-2"
         }`}
       >
-        {copy.noSavedMealsToAdd}
+        {library.status === "loading"
+          ? loadingText
+          : library.status === "error"
+            ? loadFailed
+            : copy.noSavedMealsToAdd}
       </div>
     );
   }

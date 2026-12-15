@@ -7,9 +7,11 @@ import ProgramCard, { ProgramData } from "../components/ProgramCard";
 import ProgramsListSkeleton from "./components/ProgramsListSkeleton";
 import AssignProgramModal from "../components/AssignProgramModal";
 import { useEffect, useState, useMemo } from "react";
-import { collection, getDocs, doc, deleteDoc, Timestamp } from "firebase/firestore";
+import { collection, getDocs, doc, deleteDoc, Timestamp, type DocumentData } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { requireServerResult } from "@/lib/firebase/serverResult";
+import { useSignedInCoach } from "@/lib/auth/AuthProvider";
+import { fetchScopedClients } from "@/lib/coachScope";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -25,7 +27,33 @@ function formatDate(date: Timestamp): string {
   return `${Math.floor(diffDays / 30)} month${diffDays >= 60 ? "s" : ""} ago`;
 }
 
+/** Program id of a `users.availablePrograms` / `users.currentProgram` entry (a reference; an id string on old docs). */
+function programIdOf(value: unknown): string | null {
+  if (typeof value === "string") return value || null;
+  if (value && typeof value === "object" && "id" in value && typeof (value as { id: unknown }).id === "string") {
+    return (value as { id: string }).id;
+  }
+  return null;
+}
+
+/** Program id -> how many of these clients have it (in `availablePrograms` or as `currentProgram`). */
+function countClientsByProgram(clients: DocumentData[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const data of clients) {
+    const ids = new Set<string>();
+    for (const entry of Array.isArray(data.availablePrograms) ? data.availablePrograms : []) {
+      const id = programIdOf(entry);
+      if (id) ids.add(id);
+    }
+    const current = programIdOf(data.currentProgram);
+    if (current) ids.add(current);
+    for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return counts;
+}
+
 export default function ProgramsPage() {
+  const { uid, role } = useSignedInCoach();
   const [programs, setPrograms] = useState<ProgramData[]>([]);
   const [loading, setLoading] = useState(true);
   // A failed load shows an error with Retry, never placeholder programs.
@@ -47,7 +75,12 @@ export default function ProgramsPage() {
         const programsCollection = collection(db, "programs");
         // No `users` read here: `createdBy` is a literal ("coach" / "admin"), not a uid, so the old
         // all-users lookup only exposed every client's name to every coach.
-        const programsSnapshot = requireServerResult(await getDocs(programsCollection));
+        // Client counts come from this coach's own clients (every client for an admin), never a stored field.
+        const [programsSnapshot, clientDocs] = await Promise.all([
+          getDocs(programsCollection).then(requireServerResult),
+          fetchScopedClients({ uid, role }),
+        ]);
+        const clientCounts = countClientsByProgram(clientDocs.map((d) => d.data()));
         
         const fetchedPrograms: ProgramData[] = programsSnapshot.docs.map((doc) => {
           const data = doc.data();
@@ -60,7 +93,7 @@ export default function ProgramsPage() {
             difficulty: data.difficulty || "intermediate",
             focusAreas: data.focusAreas || data.focus || [],
             isTemplate: data.isTemplate ?? true,
-            activeClients: data.activeClients || 0,
+            activeClients: clientCounts.get(doc.id) ?? 0,
             clientAvatars: data.clientAvatars || [],
             updatedAt:
               data.updatedAt instanceof Timestamp
@@ -83,7 +116,7 @@ export default function ProgramsPage() {
     };
 
     fetchPrograms();
-  }, [reloadKey]);
+  }, [reloadKey, uid, role]);
 
   // Filter programs based on search
   const filteredPrograms = useMemo(() => {
@@ -105,11 +138,6 @@ export default function ProgramsPage() {
 
   const handleEdit = (id: string) => {
     router.push(`/programs/${id}?mode=edit`);
-  };
-
-  const handleDuplicate = (id: string) => {
-    console.log("Duplicate program:", id);
-    // TODO: Duplicate program
   };
 
   const handleDelete = (id: string) => {
@@ -141,8 +169,8 @@ export default function ProgramsPage() {
       <Sidebar />
 
       {/* Main Content */}
-      <main className="ml-[220px] min-h-screen">
-        <div className="p-8">
+      <main className="lg:ml-[220px] min-h-screen">
+        <div className="p-4 sm:p-6 lg:p-8">
           <PageHeader title="Programs" description="Your training templates and custom programs." />
           {/* Toolbar */}
           <div className=" bg-card p-2  shadow-sm border border-border mb-2 flex flex-col xl:flex-row gap-4 items-center justify-between">
@@ -184,13 +212,13 @@ export default function ProgramsPage() {
                 className="flex items-center justify-center gap-2 bg-card hover:bg-accent border border-border text-card-foreground px-5 py-2.5 rounded-lg text-sm font-semibold shadow-sm transition-all"
               >
                 <UserPlus className="w-4 h-4" />
-                Assign Program
+                Assign program
               </button>
               <Link 
                 href="/programs/builder"
                 className="flex items-center justify-center gap-2 bg-action hover:bg-action-hover text-white px-5 py-2.5 rounded-lg text-sm font-medium shadow-sm transition-colors"
               >
-                Create New Program
+                Create program
               </Link>
             </div>
           </div>
@@ -221,7 +249,6 @@ export default function ProgramsPage() {
                   program={program}
                   onView={handleView}
                   onEdit={handleEdit}
-                  onDuplicate={handleDuplicate}
                   onDelete={handleDelete}
                 />
               ))}
@@ -273,7 +300,18 @@ export default function ProgramsPage() {
             <p className="text-sm text-muted-foreground mb-1">
               Are you sure you want to delete <span className="font-semibold text-card-foreground">{programToDelete?.name}</span>?
             </p>
-            <p className="text-sm text-muted-foreground mb-6">
+            {(programToDelete?.activeClients ?? 0) > 0 && (
+              <div className="mt-3 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-700/50 dark:bg-amber-900/20">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <p className="text-xs leading-relaxed text-amber-800 dark:text-amber-300">
+                  {programToDelete?.activeClients === 1
+                    ? "1 of your clients has"
+                    : `${programToDelete?.activeClients} of your clients have`}{" "}
+                  this program. It will disappear from their app. Remove it from {programToDelete?.activeClients === 1 ? "that client" : "those clients"} first, or assign them another program.
+                </p>
+              </div>
+            )}
+            <p className="mt-3 text-sm text-muted-foreground mb-6">
               This action cannot be undone.
             </p>
             <div className="flex gap-3 justify-end">
@@ -289,7 +327,7 @@ export default function ProgramsPage() {
                 disabled={deleting}
                 className="px-4 py-2 rounded-lg text-sm font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors disabled:opacity-50"
               >
-                {deleting ? "Deleting..." : "Delete"}
+                {deleting ? "Deleting…" : (programToDelete?.activeClients ?? 0) > 0 ? "Delete anyway" : "Delete"}
               </button>
             </div>
           </div>
@@ -300,7 +338,7 @@ export default function ProgramsPage() {
       <AssignProgramModal
         isOpen={assignModalOpen}
         onClose={() => setAssignModalOpen(false)}
-        onAssigned={() => console.log("Program assigned successfully")}
+        onAssigned={() => setReloadKey((k) => k + 1)}
       />
     </div>
   );

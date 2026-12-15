@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Plus, Search } from "lucide-react";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
 import { Food, MacroKey, allFoods, foodMacroTags, foodName, formatGrams, formatKcal } from "../lib/foods";
-import { useCustomFoods } from "../lib/useCustomFoods";
+import { useFoods } from "../lib/foodItems";
 import CustomFoodDialog from "./CustomFoodDialog";
 
 interface FoodPickerProps {
@@ -23,24 +23,24 @@ export default function FoodPicker({ onSelect, onClose }: FoodPickerProps) {
   const t = useMessages();
   const copy = t.nutrition;
   const extra = t.nutritionExtra;
-  const customFoods = useCustomFoods();
+  const foods = useFoods();
   const [creating, setCreating] = useState(false);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    // customFoods only re-runs this when the coach's foods change; allFoods() reads them.
-    void customFoods;
+    // foods only re-runs this when the food list changes; allFoods() reads it.
+    void foods;
     return allFoods().filter((f) => {
       const matchesQuery =
         !q ||
-        [f.name, f.nameAf, f.category, t.foodCategory[f.category]].some((value) =>
+        [f.name, f.nameAf ?? "", f.category, t.foodCategory[f.category]].some((value) =>
           value.toLowerCase().includes(q)
         );
       const matchesMacros =
         selectedMacros.size === 0 || foodMacroTags(f).some((tag) => selectedMacros.has(tag));
       return matchesQuery && matchesMacros;
     });
-  }, [query, selectedMacros, t, customFoods]);
+  }, [query, selectedMacros, t, foods]);
 
   const toggleMacro = (key: MacroKey) => {
     setSelectedMacros((prev) => {
@@ -157,7 +157,7 @@ export default function FoodPicker({ onSelect, onClose }: FoodPickerProps) {
               <div className="min-w-0">
                 <p className="flex items-center gap-2 truncate font-medium">
                   <span className="truncate">{foodName(food, locale)}</span>
-                  {food.custom && (
+                  {food.source === "coach" && (
                     <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                       {extra.customBadge}
                     </span>

@@ -18,7 +18,7 @@ export default function ErrorPage({ error, reset }: { error: Error & { digest?: 
   return (
     <div className="min-h-screen bg-background">
       <Sidebar />
-      <main className="ml-[220px] min-h-screen flex items-center justify-center p-8">
+      <main className="lg:ml-[220px] min-h-screen flex items-center justify-center p-8">
         <div className="max-w-md text-center">
           <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/30">
             <AlertTriangle className="h-6 w-6 text-red-600 dark:text-red-400" />
