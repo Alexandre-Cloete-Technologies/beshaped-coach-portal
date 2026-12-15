@@ -76,6 +76,7 @@ function WorkoutEditorDialog({
 }: WorkoutEditorModalProps) {
   const toast = useToast();
   const copy = useMessages().workouts;
+  const equipmentLabels = useMessages().equipment;
   const { uid, role } = useSignedInCoach();
 
   const [initial] = useState(() => {
@@ -115,10 +116,13 @@ function WorkoutEditorDialog({
       return (
         ex.name.toLowerCase().includes(q) ||
         ex.muscleGroup.toLowerCase().includes(q) ||
-        ex.equipment.toLowerCase().includes(q)
+        ex.equipment.toLowerCase().includes(q) ||
+        // The words on screen too, when the portal is in Afrikaans
+        (copy.groups[ex.muscleGroup] ?? "").toLowerCase().includes(q) ||
+        (equipmentLabels[ex.equipment] ?? "").toLowerCase().includes(q)
       );
     });
-  }, [library, searchQuery, selectedCategories]);
+  }, [library, searchQuery, selectedCategories, copy, equipmentLabels]);
 
   // What each row shows: muscle group and equipment from the library, or flagged if it's no longer there.
   const displayRows: CreateWorkoutExercise[] = rows.map((r) => {

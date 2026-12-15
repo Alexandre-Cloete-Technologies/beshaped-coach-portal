@@ -72,7 +72,7 @@ function RangePicker({ value, onChange }: { value: Range; onChange: (r: Range) =
     ["all", copy.rangeAll],
   ];
   return (
-    <div className="flex rounded-lg border border-border bg-muted/50 p-0.5" role="radiogroup" aria-label={copy.range}>
+    <div className="flex max-w-full flex-wrap rounded-lg border border-border bg-muted/50 p-0.5" role="radiogroup" aria-label={copy.range}>
       {options.map(([r, label]) => (
         <button
           key={r}
@@ -113,6 +113,7 @@ function BodyweightSection({ weights }: { weights: Weights }) {
     <Panel
       title={copy.bodyweight}
       description={latest ? copy.weighInCount(all.length) : undefined}
+      wideAction
       action={all.length > 1 && <RangePicker value={range} onChange={setRange} />}
     >
       {weights.status === "loading" && <Loading label={copy.loading} />}
@@ -190,7 +191,7 @@ function Segmented<T extends string>({
   label: string;
 }) {
   return (
-    <div className="flex rounded-lg border border-border bg-muted/50 p-0.5" role="radiogroup" aria-label={label}>
+    <div className="flex max-w-full flex-wrap rounded-lg border border-border bg-muted/50 p-0.5" role="radiogroup" aria-label={label}>
       {options.map(([v, text]) => (
         <button
           key={v}
@@ -269,9 +270,10 @@ function StrengthSection({ logs }: { logs: Logs }) {
     <Panel
       title={copy.strength}
       description={copy.strengthHint}
+      wideAction
       action={
         names.length > 0 && (
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
             <Segmented value={metric} options={metricOptions} onChange={setMetric} label={copy.metric} />
             <select
               value={exercise}

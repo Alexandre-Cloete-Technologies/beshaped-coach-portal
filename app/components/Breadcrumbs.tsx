@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 
 export interface BreadcrumbItem {
   label: string;
@@ -13,10 +14,11 @@ interface BreadcrumbsProps {
 }
 
 export default function Breadcrumbs({ items }: BreadcrumbsProps) {
+  const t = useMessages().common;
   if (!items.length) return null;
 
   return (
-    <nav aria-label="Breadcrumb" className="mb-3">
+    <nav aria-label={t.breadcrumb} className="mb-3">
       <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-muted-foreground">
         {items.map((item, i) => {
           const isLast = i === items.length - 1;

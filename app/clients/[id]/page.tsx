@@ -291,8 +291,8 @@ function ClientWorkspace({ client }: { client: ClientProfile }) {
   if (!visited.has(activeTab)) setVisited(new Set(visited).add(activeTab));
 
   useEffect(() => {
-    document.title = `${profile.name} · ${t.nav.clients} · BeShaped Coach Portal`;
-  }, [profile.name, t.nav.clients]);
+    document.title = `${profile.name} · ${t.nav.clients} · BeShaped ${t.coachPortal}`;
+  }, [profile.name, t.nav.clients, t.coachPortal]);
 
   const tabLabels: Record<ClientTab, string> = {
     overview: copy.tabs.overview,

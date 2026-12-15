@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { AlertTriangle } from "lucide-react";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 
 interface ConfirmModalProps {
   isOpen: boolean;
@@ -22,11 +23,12 @@ export default function ConfirmModal({
   onConfirm,
   title,
   message,
-  confirmLabel = "Delete",
-  cancelLabel = "Cancel",
-  confirmLoadingLabel = "Deleting...",
+  confirmLabel,
+  cancelLabel,
+  confirmLoadingLabel,
   // variant = "danger",
 }: ConfirmModalProps) {
+  const t = useMessages().common;
   const [loading, setLoading] = useState(false);
 
   if (!isOpen) return null;
@@ -67,14 +69,14 @@ export default function ConfirmModal({
             disabled={loading}
             className="px-4 py-2 rounded-lg text-sm font-semibold bg-muted text-muted-foreground hover:bg-accent transition-colors disabled:opacity-50"
           >
-            {cancelLabel}
+            {cancelLabel ?? t.cancel}
           </button>
           <button
             onClick={handleConfirm}
             disabled={loading}
             className="px-4 py-2 rounded-lg text-sm font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors disabled:opacity-50"
           >
-            {loading ? confirmLoadingLabel : confirmLabel}
+            {loading ? confirmLoadingLabel ?? t.deleting : confirmLabel ?? t.delete}
           </button>
         </div>
       </div>

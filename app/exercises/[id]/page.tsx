@@ -8,6 +8,7 @@ import { db } from "@/lib/firebase";
 import Sidebar from "../../components/Sidebar";
 import PageHeader from "../../components/PageHeader";
 import { buttonVariants } from "@/components/ui/button";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 import ExerciseFormPage from "../components/ExerciseFormPage";
 import { resolveMuscleGroup, updatePayload, valuesFromDoc, type ExerciseFormValues } from "../lib/exerciseForm";
 
@@ -18,6 +19,9 @@ type Loaded =
   | { state: "ready"; values: ExerciseFormValues; muscleGroup: string };
 
 export default function ExerciseDetailPage() {
+  const t = useMessages();
+  const copy = t.exercisesPage;
+  const formCopy = t.exerciseForm;
   const params = useParams();
   const exerciseId = params?.id as string;
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
@@ -37,7 +41,7 @@ export default function ExerciseDetailPage() {
         const data = snap.data();
         const values = valuesFromDoc(data);
         const muscleGroup = typeof data.muscleGroup === "string" ? data.muscleGroup : "";
-        setSaved({ name: values.name || "Unnamed exercise", muscleGroup, equipment: values.equipment });
+        setSaved({ name: values.name || "Unnamed Exercise", muscleGroup, equipment: values.equipment });
         setLoaded({ state: "ready", values, muscleGroup });
       })
       .catch((err) => {
@@ -50,30 +54,30 @@ export default function ExerciseDetailPage() {
   }, [exerciseId]);
 
   if (loaded.state !== "ready") {
-    const label = loaded.state === "loading" ? "Loading…" : "Not found";
+    const label = loaded.state === "loading" ? t.loading : copy.notFound;
     return (
       <div className="min-h-dvh bg-background">
         <Sidebar />
         <main className="lg:ml-[220px] min-h-dvh">
           <div className="w-full p-8">
             <PageHeader
-              breadcrumbs={[{ label: "Exercises", href: "/exercises" }, { label }]}
-              title={loaded.state === "loading" ? "Exercise" : "Exercise not found"}
+              breadcrumbs={[{ label: copy.title, href: "/exercises" }, { label }]}
+              title={loaded.state === "loading" ? copy.exercise : copy.notFoundTitle}
             />
             {loaded.state === "loading" ? (
-              <p className="py-8 text-sm text-muted-foreground">Loading exercise…</p>
+              <p className="py-8 text-sm text-muted-foreground">{copy.loadingOne}</p>
             ) : (
               <div className="rounded-xl border border-border bg-card p-8 text-center shadow-sm">
                 <p className="text-sm font-medium text-card-foreground">
                   {loaded.state === "missing"
-                    ? "This exercise doesn't exist or was deleted."
-                    : "Couldn't load this exercise."}
+                    ? copy.missing
+                    : copy.loadOneFailed}
                 </p>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {loaded.state === "missing" ? "It may have been removed from the library." : "Check your connection and try again."}
+                  {loaded.state === "missing" ? copy.missingHint : t.common.checkConnection}
                 </p>
                 <Link href="/exercises" className={buttonVariants({ variant: "outline", className: "mt-4" })}>
-                  Back to exercises
+                  {copy.back}
                 </Link>
               </div>
             )}
@@ -83,15 +87,22 @@ export default function ExerciseDetailPage() {
     );
   }
 
+  const savedName = t.placeholders[saved.name] ?? saved.name;
+
   return (
     <ExerciseFormPage
       key={exerciseId}
-      title={saved.name}
-      description={[saved.muscleGroup, saved.equipment || "No equipment"].filter(Boolean).join(" · ")}
-      breadcrumbLabel={saved.name}
+      title={savedName}
+      description={[
+        t.workouts.groups[saved.muscleGroup] ?? t.muscles[saved.muscleGroup] ?? saved.muscleGroup,
+        saved.equipment ? t.equipment[saved.equipment] ?? saved.equipment : formCopy.noEquipment,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+      breadcrumbLabel={savedName}
       initialValues={loaded.values}
-      submitLabel="Save changes"
-      savedMessage="Changes saved."
+      submitLabel={formCopy.saveChanges}
+      savedMessage={formCopy.saved}
       mode="edit"
       onSubmit={async (values) => {
         await updateDoc(doc(db, "exercises", exerciseId), updatePayload(values, loaded.muscleGroup));

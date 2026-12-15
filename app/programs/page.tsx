@@ -13,19 +13,8 @@ import { requireServerResult } from "@/lib/firebase/serverResult";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { fetchScopedClients } from "@/lib/coachScope";
 import Link from "next/link";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 import { useRouter } from "next/navigation";
-
-function formatDate(date: Timestamp): string {
-  const d = date.toDate();
-  const now = new Date();
-  const diffDays = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
-
-  if (diffDays === 0) return "today";
-  if (diffDays === 1) return "yesterday";
-  if (diffDays < 7) return `${diffDays} days ago`;
-  if (diffDays < 30) return `${Math.floor(diffDays / 7)} week${diffDays >= 14 ? "s" : ""} ago`;
-  return `${Math.floor(diffDays / 30)} month${diffDays >= 60 ? "s" : ""} ago`;
-}
 
 /** Program id of a `users.availablePrograms` / `users.currentProgram` entry (a reference; an id string on old docs). */
 function programIdOf(value: unknown): string | null {
@@ -54,6 +43,8 @@ function countClientsByProgram(clients: DocumentData[]): Map<string, number> {
 
 export default function ProgramsPage() {
   const { uid, role } = useSignedInCoach();
+  const t = useMessages();
+  const copy = t.programsPage;
   const [programs, setPrograms] = useState<ProgramData[]>([]);
   const [loading, setLoading] = useState(true);
   // A failed load shows an error with Retry, never placeholder programs.
@@ -97,7 +88,7 @@ export default function ProgramsPage() {
             clientAvatars: data.clientAvatars || [],
             updatedAt:
               data.updatedAt instanceof Timestamp
-                ? `Updated ${formatDate(data.updatedAt)}`
+                ? data.updatedAt.toDate()
                 : undefined,
             createdBy: data.createdBy || undefined,
             accessType: data.accessType || "free",
@@ -171,7 +162,7 @@ export default function ProgramsPage() {
       {/* Main Content */}
       <main className="lg:ml-[220px] min-h-screen">
         <div className="p-4 sm:p-6 lg:p-8">
-          <PageHeader title="Programs" description="Your training templates and custom programs." />
+          <PageHeader title={copy.title} description={copy.subtitle} />
           {/* Toolbar */}
           <div className=" bg-card p-2  shadow-sm border border-border mb-2 flex flex-col xl:flex-row gap-4 items-center justify-between">
             {/* Search & Filters Group */}
@@ -184,7 +175,7 @@ export default function ProgramsPage() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full pl-10 pr-4 py-2.5 bg-muted border-none rounded-lg text-sm text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-ring focus:outline-none"
-                  placeholder="Search programs..."
+                  placeholder={copy.searchPlaceholder}
                 />
               </div>
               
@@ -212,13 +203,13 @@ export default function ProgramsPage() {
                 className="flex items-center justify-center gap-2 bg-card hover:bg-accent border border-border text-card-foreground px-5 py-2.5 rounded-lg text-sm font-semibold shadow-sm transition-all"
               >
                 <UserPlus className="w-4 h-4" />
-                Assign program
+                {t.common.assignProgram}
               </button>
               <Link 
                 href="/programs/builder"
                 className="flex items-center justify-center gap-2 bg-action hover:bg-action-hover text-white px-5 py-2.5 rounded-lg text-sm font-medium shadow-sm transition-colors"
               >
-                Create program
+                {copy.createProgram}
               </Link>
             </div>
           </div>
@@ -226,19 +217,19 @@ export default function ProgramsPage() {
           {/* Programs Grid */}
           {loading ? (
             <div className="space-y-3">
-              <p className="text-sm text-muted-foreground">Loading your programs…</p>
+              <p className="text-sm text-muted-foreground">{copy.loading}</p>
               <ProgramsListSkeleton />
             </div>
           ) : loadError ? (
             <div role="alert" className="rounded-xl border border-border bg-card p-8 text-center">
-              <p className="text-sm font-medium text-card-foreground">Couldn&apos;t load your programs.</p>
-              <p className="mt-1 text-sm text-muted-foreground">Check your connection and try again.</p>
+              <p className="text-sm font-medium text-card-foreground">{copy.loadFailed}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{t.common.checkConnection}</p>
               <button
                 type="button"
                 onClick={() => setReloadKey((k) => k + 1)}
                 className="mt-4 h-9 px-4 rounded-lg bg-action text-white text-sm font-medium hover:bg-action-hover transition-colors"
               >
-                Try again
+                {t.common.tryAgain}
               </button>
             </div>
           ) : filteredPrograms.length > 0 ? (
@@ -256,14 +247,14 @@ export default function ProgramsPage() {
           ) : (
             <div className="text-center py-12">
               <p className="text-muted-foreground mb-2">
-                {searchQuery ? "No programs found matching your search" : "No programs yet"}
+                {searchQuery ? copy.noMatch : copy.noneYet}
               </p>
               {searchQuery && (
                 <button
                   onClick={() => setSearchQuery("")}
                   className="text-primary hover:underline text-sm"
                 >
-                  Clear search
+                  {copy.clearSearch}
                 </button>
               )}
             </div>
@@ -295,24 +286,25 @@ export default function ProgramsPage() {
               <div className="flex items-center justify-center w-10 h-10 rounded-full bg-red-100 dark:bg-red-900/30">
                 <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400" />
               </div>
-              <h2 className="text-lg font-semibold text-card-foreground">Delete Program</h2>
+              <h2 className="text-lg font-semibold text-card-foreground">{copy.deleteTitle}</h2>
             </div>
             <p className="text-sm text-muted-foreground mb-1">
-              Are you sure you want to delete <span className="font-semibold text-card-foreground">{programToDelete?.name}</span>?
+              {t.common.deleteConfirmBefore}
+              <span className="font-semibold text-card-foreground">
+                {programToDelete && (t.placeholders[programToDelete.name] ?? programToDelete.name)}
+              </span>
+              {t.common.deleteConfirmAfter}
             </p>
             {(programToDelete?.activeClients ?? 0) > 0 && (
               <div className="mt-3 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-700/50 dark:bg-amber-900/20">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
                 <p className="text-xs leading-relaxed text-amber-800 dark:text-amber-300">
-                  {programToDelete?.activeClients === 1
-                    ? "1 of your clients has"
-                    : `${programToDelete?.activeClients} of your clients have`}{" "}
-                  this program. It will disappear from their app. Remove it from {programToDelete?.activeClients === 1 ? "that client" : "those clients"} first, or assign them another program.
+                  {copy.inUse(programToDelete?.activeClients ?? 0)}
                 </p>
               </div>
             )}
             <p className="mt-3 text-sm text-muted-foreground mb-6">
-              This action cannot be undone.
+              {t.common.cannotUndo}
             </p>
             <div className="flex gap-3 justify-end">
               <button
@@ -320,14 +312,14 @@ export default function ProgramsPage() {
                 disabled={deleting}
                 className="px-4 py-2 rounded-lg text-sm font-semibold bg-muted text-muted-foreground hover:bg-accent transition-colors disabled:opacity-50"
               >
-                Cancel
+                {t.common.cancel}
               </button>
               <button
                 onClick={confirmDelete}
                 disabled={deleting}
                 className="px-4 py-2 rounded-lg text-sm font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors disabled:opacity-50"
               >
-                {deleting ? "Deleting…" : (programToDelete?.activeClients ?? 0) > 0 ? "Delete anyway" : "Delete"}
+                {deleting ? t.common.deleting : (programToDelete?.activeClients ?? 0) > 0 ? copy.deleteAnyway : t.common.delete}
               </button>
             </div>
           </div>

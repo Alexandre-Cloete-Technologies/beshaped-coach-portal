@@ -12,6 +12,7 @@ import AnatomyGifPicker from "../../components/AnatomyGifPicker";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/lib/toast";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 import { equipmentOptions, muscleCategoryDetails } from "@/lib/exerciseConstants";
 import { sameValues, type ExerciseFormValues } from "../lib/exerciseForm";
 import { useLeaveGuard } from "@/lib/useLeaveGuard";
@@ -50,6 +51,8 @@ export default function ExerciseFormPage({
 }) {
   const router = useRouter();
   const toast = useToast();
+  const t = useMessages();
+  const copy = t.exerciseForm;
   const [baseline, setBaseline] = useState(initialValues);
   const [values, setValues] = useState(initialValues);
   const [saving, setSaving] = useState(false);
@@ -93,7 +96,7 @@ export default function ExerciseFormPage({
       }
     } catch (err) {
       console.error("Error saving exercise:", err);
-      toast.error("Couldn't save the exercise. Try again.");
+      toast.error(copy.saveFailed);
       setSaving(false);
     }
   };
@@ -105,17 +108,17 @@ export default function ExerciseFormPage({
       <main className="lg:ml-[220px] min-h-dvh">
         <div className="w-full p-8">
           <PageHeader
-            breadcrumbs={[{ label: "Exercises", href: "/exercises" }, { label: breadcrumbLabel }]}
+            breadcrumbs={[{ label: t.exercisesPage.title, href: "/exercises" }, { label: breadcrumbLabel }]}
             title={title}
             description={description}
             actions={
               <>
-                {dirty && <span className="text-sm text-muted-foreground">Unsaved changes</span>}
+                {dirty && <span className="text-sm text-muted-foreground">{copy.unsaved}</span>}
                 <Link href="/exercises" className={buttonVariants({ variant: "outline" })}>
-                  Cancel
+                  {t.common.cancel}
                 </Link>
                 <Button type="submit" form={FORM_ID} disabled={!canSave}>
-                  {saving ? "Saving…" : submitLabel}
+                  {saving ? copy.saving : submitLabel}
                 </Button>
               </>
             }
@@ -129,13 +132,13 @@ export default function ExerciseFormPage({
             <div className="space-y-6">
               <FormSection
                 id="basics"
-                title="Basics"
-                description={mode === "create" ? "Only the name is required. You can add the rest later." : undefined}
+                title={copy.basics}
+                description={mode === "create" ? copy.basicsHint : undefined}
               >
                 <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
                   <div>
                     <label htmlFor="exercise-name" className={labelClass}>
-                      Name
+                      {copy.name}
                     </label>
                     <input
                       id="exercise-name"
@@ -146,12 +149,12 @@ export default function ExerciseFormPage({
                       value={values.name}
                       onChange={(e) => set("name", e.target.value)}
                       className={inputClass}
-                      placeholder="e.g. Barbell Bench Press"
+                      placeholder={copy.namePlaceholder}
                     />
                   </div>
                   <div>
                     <label htmlFor="exercise-equipment" className={labelClass}>
-                      Equipment
+                      {copy.equipment}
                     </label>
                     <select
                       id="exercise-equipment"
@@ -159,14 +162,14 @@ export default function ExerciseFormPage({
                       onChange={(e) => set("equipment", e.target.value)}
                       className={inputClass}
                     >
-                      <option value="">None</option>
+                      <option value="">{t.equipment.None}</option>
                       {/* Keep a stored value that isn't in today's list selectable. */}
                       {values.equipment && !equipmentOptions.includes(values.equipment) && (
-                        <option value={values.equipment}>{values.equipment}</option>
+                        <option value={values.equipment}>{t.equipment[values.equipment] ?? values.equipment}</option>
                       )}
                       {equipmentOptions.map((opt) => (
                         <option key={opt} value={opt}>
-                          {opt}
+                          {t.equipment[opt] ?? opt}
                         </option>
                       ))}
                     </select>
@@ -174,7 +177,7 @@ export default function ExerciseFormPage({
                 </div>
                 <div className="mt-4">
                   <label htmlFor="exercise-description" className={labelClass}>
-                    Description
+                    {copy.description}
                   </label>
                   <textarea
                     id="exercise-description"
@@ -182,33 +185,33 @@ export default function ExerciseFormPage({
                     value={values.description}
                     onChange={(e) => set("description", e.target.value)}
                     className={textareaClass}
-                    placeholder="A short summary of the exercise"
+                    placeholder={copy.descriptionPlaceholder}
                   />
                 </div>
               </FormSection>
 
               <FormSection
                 id="muscles"
-                title="Muscles worked"
-                description="Click a muscle once for primary, twice for secondary, a third time to remove it."
+                title={copy.musclesWorked}
+                description={copy.musclesHint}
               >
                 <div className="mb-3 flex items-center gap-4 text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="size-2.5 rounded-[3px] bg-action" aria-hidden />
-                    Primary
+                    {copy.primary}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span
                       className="size-2.5 rounded-[3px] border border-beshaped-dark-green bg-beshaped-green/15"
                       aria-hidden
                     />
-                    Secondary
+                    {copy.secondary}
                   </span>
                 </div>
                 <div className="divide-y divide-border rounded-lg border border-border">
                   {muscleCategoryDetails.map(({ category, muscles }) => (
                     <div key={category} className="flex items-start gap-4 px-4 py-2.5">
-                      <p className="w-24 shrink-0 pt-1 text-sm text-card-foreground">{category}</p>
+                      <p className="w-24 shrink-0 pt-1 text-sm text-card-foreground">{t.workouts.groups[category] ?? category}</p>
                       <div className="flex flex-wrap gap-1.5">
                         {muscles.map((muscle) => {
                           const role = values.musclesInvolved.includes(muscle)
@@ -221,7 +224,9 @@ export default function ExerciseFormPage({
                               key={muscle}
                               type="button"
                               onClick={() => cycleMuscle(muscle)}
-                              aria-label={`${muscle}: ${role ?? "not used"}`}
+                              aria-label={`${t.muscles[muscle] ?? muscle}: ${
+                                role === "primary" ? copy.primaryState : role === "secondary" ? copy.secondaryState : copy.notUsed
+                              }`}
                               className={cn(
                                 "rounded-md border px-3 py-1 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                 role === "primary"
@@ -231,7 +236,7 @@ export default function ExerciseFormPage({
                                     : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:bg-muted hover:text-foreground"
                               )}
                             >
-                              {muscle}
+                              {t.muscles[muscle] ?? muscle}
                             </button>
                           );
                         })}
@@ -243,11 +248,11 @@ export default function ExerciseFormPage({
 
               <FormSection
                 id="instructions"
-                title="Form instructions"
-                description="Written cues for setup, posture, execution, breathing and control."
+                title={copy.instructions}
+                description={copy.instructionsHint}
               >
                 <label htmlFor="exercise-instructions" className="sr-only">
-                  Form instructions
+                  {copy.instructions}
                 </label>
                 <textarea
                   id="exercise-instructions"
@@ -255,19 +260,17 @@ export default function ExerciseFormPage({
                   value={values.formTextInstructions}
                   onChange={(e) => set("formTextInstructions", e.target.value)}
                   className={textareaClass}
-                  placeholder={
-                    "Setup: Lie flat on the bench, feet planted, grip slightly wider than shoulders.\n\nExecution: Lower the bar to mid-chest with control, then press up."
-                  }
+                  placeholder={copy.instructionsPlaceholder}
                 />
               </FormSection>
             </div>
 
             <div className="xl:sticky xl:top-8">
-              <FormSection id="media" title="Media" description="What clients watch while doing the exercise.">
+              <FormSection id="media" title={copy.media} description={copy.mediaHint}>
                 <div>
                   <div className="mb-1.5 flex items-baseline justify-between gap-2">
                     <label htmlFor="exercise-video" className="text-xs font-medium text-muted-foreground">
-                      Video URL
+                      {copy.videoUrl}
                     </label>
                     {/^https?:\/\//i.test(values.videoUrl.trim()) && (
                       <a
@@ -276,7 +279,7 @@ export default function ExerciseFormPage({
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
                       >
-                        Open
+                        {copy.open}
                         <ExternalLink className="size-3" />
                       </a>
                     )}
@@ -291,7 +294,7 @@ export default function ExerciseFormPage({
                   />
                 </div>
                 <div className="mt-4">
-                  <p className={labelClass}>Anatomy walkthrough</p>
+                  <p className={labelClass}>{copy.anatomy}</p>
                   <AnatomyGifPicker
                     value={values.anatomyExerciseWalkthrough}
                     onChange={(url) => set("anatomyExerciseWalkthrough", url)}
@@ -308,11 +311,11 @@ export default function ExerciseFormPage({
         isOpen={guard.pendingHref !== null}
         onClose={guard.stay}
         onConfirm={guard.leave}
-        title="Discard unsaved changes?"
-        message="You've made changes to this exercise that haven't been saved."
-        confirmLabel="Discard changes"
-        confirmLoadingLabel="Leaving…"
-        cancelLabel="Keep editing"
+        title={copy.discardTitle}
+        message={copy.discardMessage}
+        confirmLabel={copy.discard}
+        confirmLoadingLabel={copy.leaving}
+        cancelLabel={copy.keepEditing}
       />
     </div>
   );

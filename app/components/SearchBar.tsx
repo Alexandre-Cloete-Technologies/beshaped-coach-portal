@@ -2,13 +2,14 @@
 
 import { Search } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 
 export type FilterOption<T extends string> = { value: T; label: string; count: number };
 
 interface SearchBarProps<T extends string> {
   value: string;
   onChange: (value: string) => void;
-  placeholder?: string;
+  placeholder: string;
   /** Quick filters shown as chips beside the search, each with how many items it matches. */
   filters?: FilterOption<T>[];
   filter?: T;
@@ -18,11 +19,12 @@ interface SearchBarProps<T extends string> {
 export default function SearchBar<T extends string>({
   value,
   onChange,
-  placeholder = "Search by name or program…",
+  placeholder,
   filters,
   filter,
   onFilterChange,
 }: SearchBarProps<T>) {
+  const copy = useMessages().dashboard;
   return (
     <div className="flex flex-col gap-3 2xl:flex-row 2xl:items-center">
       <div className="relative flex-1">
@@ -32,13 +34,13 @@ export default function SearchBar<T extends string>({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          aria-label="Search clients"
+          aria-label={copy.searchLabel}
           className="h-10 w-full rounded-lg border border-border bg-card pl-9 pr-3 text-sm text-card-foreground placeholder:text-muted-foreground transition-all focus:border-transparent focus:outline-none focus:ring-2 focus:ring-ring"
         />
       </div>
 
       {filters && filters.length > 0 && (
-        <div role="radiogroup" aria-label="Filter clients" className="flex flex-wrap gap-1.5">
+        <div role="radiogroup" aria-label={copy.filterLabel} className="flex flex-wrap gap-1.5">
           {filters.map((option) => {
             const active = option.value === filter;
             return (
