@@ -17,7 +17,7 @@ export default function NutritionShell({ children }: { children: React.ReactNode
   return (
     <div className="min-h-screen bg-background">
       <Sidebar />
-      <main className="ml-[220px] min-h-screen">{children}</main>
+      <main className="lg:ml-[220px] min-h-screen">{children}</main>
     </div>
   );
 }

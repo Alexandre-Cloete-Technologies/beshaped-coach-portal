@@ -1,8 +1,7 @@
 "use client";
 
-import { Search, Edit, Trash2, AlertTriangle } from "lucide-react";
+import { Search, Trash2, AlertTriangle } from "lucide-react";
 import Sidebar from "../components/Sidebar";
-import Pagination from "../components/Pagination";
 import AddClientModal from "../components/AddClientModal";
 import AssignProgramModal from "../components/AssignProgramModal";
 import Link from "next/link";
@@ -11,17 +10,16 @@ import { useEffect, useState } from "react";
 import { collection, getDocs, getDoc, doc, deleteDoc, query, where } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
-import { fetchScopedClients } from "@/lib/coachScope";
+import { fetchScopedClients, getDocsWhereIn } from "@/lib/coachScope";
+import { completedAt, formatLastWorkout } from "@/lib/clientActivity";
+import { initialsOf } from "@/lib/initials";
 import { profilePhotoUrl } from "@/lib/profilePhoto";
 import { setClientProfilePhotoUrl } from "@/lib/clientProfilePhotoCache";
 
 
 
-const statusColors = {
-  Active: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400",
-  Onboarding: "bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400",
-  Inactive: "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400",
-};
+/** A client counts as quiet after this many days without a finished workout. */
+const QUIET_AFTER_DAYS = 7;
 
 /** Fields read from a `programs` document when resolving `currentProgram` */
 type ProgramDoc = {
@@ -36,12 +34,9 @@ type ClientListItem = {
   /** Firestore `profilePhoto` URL or `""` for generated avatar */
   photo: string;
   avatarGradient: string;
-  status: keyof typeof statusColors;
   currentProgram: string;
-  programProgress: number;
-  lastActive: string;
-  engagement: string;
-  avatarInitials?: string;
+  /** Latest finished workout, from the client's workoutLogs. */
+  lastWorkoutAt: Date | null;
 };
 
 const TABLE_AVATAR_PX = 36;
@@ -50,23 +45,16 @@ function ClientsTableRowAvatar({
   name,
   photo,
   avatarGradient,
-  avatarInitials,
 }: {
   name: string;
   photo: string;
   avatarGradient: string;
-  avatarInitials?: string;
 }) {
   // The URL that failed to load; a new photo URL gets a fresh attempt.
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const url = photo?.trim() ?? "";
   const show = url.length > 0 && failedUrl !== url;
-  const initials =
-    avatarInitials ||
-    name
-      .split(" ")
-      .map((n) => n[0])
-      .join("");
+  const initials = initialsOf(name);
 
   return (
     <div
@@ -132,6 +120,16 @@ export default function ClientsPage() {
   const loadClientList = async (): Promise<ClientListItem[]> => {
     // Only this coach's clients (all clients for an admin)
     const clientDocs = await fetchScopedClients({ uid, role });
+    // Latest finished workout per client (logs read only for this coach's clients, in chunks of 30)
+    const logDocs = await getDocsWhereIn("workoutLogs", "userId", clientDocs.map((d) => d.id));
+    const lastWorkout = new Map<string, Date>();
+    for (const logDoc of logDocs) {
+      const log = logDoc.data();
+      if (log.status !== "completed" || typeof log.userId !== "string") continue;
+      const at = completedAt(log);
+      const prev = lastWorkout.get(log.userId);
+      if (at && (!prev || at > prev)) lastWorkout.set(log.userId, at);
+    }
     
     const fetchedUsers = await Promise.all(clientDocs.map(async (doc) => {
       const data = doc.data();
@@ -171,11 +169,8 @@ export default function ClientsPage() {
         email: data.email || "No email",
         photo: profilePhotoUrl(data.profilePhoto),
         avatarGradient: gradients[gradientIndex],
-        status: "Active" as const, // Default for now
         currentProgram: programName,
-        programProgress: 0,
-        lastActive: "Recently",
-        engagement: "Medium",
+        lastWorkoutAt: lastWorkout.get(doc.id) ?? null,
       } satisfies ClientListItem;
     }));
     return fetchedUsers;
@@ -187,12 +182,12 @@ export default function ClientsPage() {
   }, [uid, role]);
 
   const filteredClients = clients.filter(client => {
-    const query = searchQuery.toLowerCase();
-    const name = client.name ? client.name.toString().toLowerCase() : "";
-    const program = client.currentProgram ? client.currentProgram.toString().toLowerCase() : "";
-    
-    return name.includes(query) || program.includes(query);
+    const query = searchQuery.trim().toLowerCase();
+    return [client.name, client.email, client.currentProgram].some((text) => text.toLowerCase().includes(query));
   });
+
+  // Fixed for the visit, so "N days ago" and the quiet marker don't shift while the coach reads the page.
+  const [now] = useState(() => new Date());
 
   const handleDeleteClick = (e: React.MouseEvent, client: { id: string; name: string }) => {
     e.preventDefault();
@@ -233,27 +228,27 @@ export default function ClientsPage() {
       <Sidebar />
 
       {/* Main Content */}
-      <main className="ml-[220px] min-h-screen">
-        <div className="p-8">
+      <main className="lg:ml-[220px] min-h-screen">
+        <div className="p-4 sm:p-6 lg:p-8">
           {/* Header */}
           <div className="mb-6">
             <div className="flex items-start justify-between mb-4">
               <div>
                 <h1 className="text-3xl font-semibold tracking-tight text-foreground">Clients</h1>
                 <p className="mt-1.5 text-muted-foreground">
-                  View your active clients.
+                  {loading ? "Everyone you coach." : `${clients.length} ${clients.length === 1 ? "client" : "clients"}`}
                 </p>
               </div>
             </div>
 
             {/* Search and Actions Bar */}
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-3">
               {/* Search Input */}
-              <div className="flex-1 relative">
+              <div className="relative min-w-[240px] flex-1">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 <input
                   type="text"
-                  placeholder="Search clients..."
+                  placeholder="Search by name, email or program…"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full h-10 pl-10 pr-3 rounded-lg border border-border bg-card text-sm text-card-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent transition-all"
@@ -270,7 +265,7 @@ export default function ClientsPage() {
                 onClick={() => setAssignModalOpen(true)}
                 className="h-10 px-4 rounded-lg border border-border bg-card text-card-foreground text-sm font-medium flex items-center gap-2 hover:bg-accent transition-colors shadow-sm"
               >
-                Assign Program
+                Assign program
               </button>
 
               {/* Add New Client Button */}
@@ -278,24 +273,24 @@ export default function ClientsPage() {
                 onClick={() => setIsModalOpen(true)}
                 className="h-10 px-4 rounded-lg bg-action text-white text-sm font-medium flex items-center gap-2 hover:bg-action-hover transition-colors shadow-sm"
               >
-                Add New Client
+                Add client
               </button>
             </div>
           </div>
 
           {/* Table */}
-          <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
-            <table className="w-full">
+          <div className="bg-card rounded-xl border border-border shadow-sm overflow-x-auto">
+            <table className="w-full min-w-[640px]">
               <thead>
                 <tr className="border-b border-border bg-muted/30">
                   <th className="text-left py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Client Name
+                    Client
                   </th>
                   <th className="text-left py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Status
+                    Current program
                   </th>
                   <th className="text-left py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Current Program
+                    Last workout
                   </th>
                   <th className="text-right py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     Actions
@@ -318,7 +313,7 @@ export default function ClientsPage() {
                 ) : filteredClients.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
-                      No clients found
+                      {searchQuery.trim() ? "No clients match your search" : "No clients yet"}
                     </td>
                   </tr>
                 ) : (
@@ -337,7 +332,6 @@ export default function ClientsPage() {
                             name={client.name}
                             photo={client.photo}
                             avatarGradient={client.avatarGradient}
-                            avatarInitials={client.avatarInitials}
                           />
                           <div>
                             <p className="text-sm font-medium text-card-foreground">
@@ -350,69 +344,34 @@ export default function ClientsPage() {
                         </Link>
                       </td>
 
-                      {/* Status */}
+                      {/* Current program */}
                       <td className="py-3 px-4">
-                        <Link href={`/clients/${client.id}`} className="block">
+                        <Link href={`/clients/${client.id}`} className="block text-sm text-card-foreground">
+                          {client.currentProgram}
+                        </Link>
+                      </td>
+
+                      {/* Last workout (amber after a quiet week) */}
+                      <td className="py-3 px-4">
+                        <Link href={`/clients/${client.id}`} className="flex items-center gap-2 text-sm text-card-foreground">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium ${
-                              statusColors[client.status as keyof typeof statusColors]
+                            aria-hidden
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              client.lastWorkoutAt === null || now.getTime() - client.lastWorkoutAt.getTime() >= QUIET_AFTER_DAYS * 86_400_000 ? "bg-amber-500" : "bg-emerald-500"
                             }`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${
-                              client.status === 'Active' ? 'bg-emerald-500' :
-                              client.status === 'Onboarding' ? 'bg-blue-500' :
-                              'bg-gray-400'
-                            }`} />
-                            {client.status}
-                          </span>
+                          />
+                          {formatLastWorkout(client.lastWorkoutAt, now)}
                         </Link>
                       </td>
-
-                      {/* Current Program */}
-                      <td className="py-3 px-4">
-                        <Link href={`/clients/${client.id}`} className="block">
-                          <div className="max-w-[180px]">
-                            <p className="text-xs font-medium text-card-foreground mb-1">
-                              {client.currentProgram}
-                            </p>
-                            <div className="flex items-center gap-2">
-                              {/* <div className="flex-1 h-1 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-                                <div
-                                  className="h-full bg-blue-500 rounded-full transition-all"
-                                  style={{ width: `${client.programProgress}%` }}
-                                />
-                              </div> */}
-                            </div>
-                          </div>
-                        </Link>
-                      </td>
-
-                      {/* Last Active */}
-                      {/* <td className="py-3 px-4">
-                        <Link href={`/clients/${client.id}`} className="block">
-                          <span className="text-xs text-muted-foreground">
-                            {client.lastActive}
-                          </span>
-                        </Link>
-                      </td> */}
 
                       {/* Actions */}
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1">
                           <button
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                            }}
-                            className="p-2 rounded-lg text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
-                            title="Edit"
-                          >
-                            <Edit className="w-4 h-4" />
-                          </button>
-                          <button
                             onClick={(e) => handleDeleteClick(e, { id: client.id, name: client.name })}
                             className="p-2 rounded-lg text-muted-foreground hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 transition-colors"
                             title="Delete"
+                            aria-label={`Delete ${client.name}`}
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -426,15 +385,6 @@ export default function ClientsPage() {
             </table>
           </div>
 
-          {/* Pagination */}
-          <div className="mt-4">
-            <Pagination
-              currentPage={1}
-              totalPages={5}
-              totalItems={24}
-              itemsPerPage={5}
-            />
-          </div>
         </div>
       </main>
 

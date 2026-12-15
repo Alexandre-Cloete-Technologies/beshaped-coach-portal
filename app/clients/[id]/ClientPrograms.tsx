@@ -1,243 +1,292 @@
 "use client";
 
-import { BookOpen, Plus, Trash2 } from "lucide-react";
-import { useState, useEffect } from "react";
-import {
-  doc,
-  getDoc,
-  getDocs,
-  collection,
-  updateDoc,
-  arrayUnion,
-  arrayRemove,
-} from "firebase/firestore";
+import { useEffect, useMemo, useState } from "react";
+import { arrayRemove, arrayUnion, collection, doc, getDoc, getDocs, updateDoc, type DocumentReference } from "firebase/firestore";
+import { BookOpen, Loader2, Plus, Trash2 } from "lucide-react";
 import { db } from "@/lib/firebase";
-
+import { assignProgramToClient } from "@/lib/programAssignment";
 import { useToast } from "@/lib/toast";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
+import { Button } from "@/components/ui/button";
+import Panel, { Badge, EmptyState } from "./components/Panel";
+import type { ClientWorkoutLog, LoadState } from "./lib/clientLogs";
+import type { ClientProfile } from "./page";
+
 interface ProgramItem {
   id: string;
   name: string;
+  accessType: "free" | "paid" | "assigned";
+  weeks: number;
 }
 
-interface ClientProgramsProps {
-  clientId: string;
+type Logs = LoadState<ClientWorkoutLog[]> & { reload: () => void };
+
+function programFrom(id: string, data: Record<string, unknown> | undefined): ProgramItem {
+  const phases = Array.isArray(data?.phases) ? data.phases.length : 0;
+  const access = data?.accessType;
+  return {
+    id,
+    name: (typeof data?.name === "string" && data.name) || "Untitled program",
+    accessType: access === "paid" || access === "assigned" ? access : "free",
+    weeks: Number(data?.totalDuration) || phases * 4 || 0,
+  };
 }
 
-export default function ClientPrograms({ clientId }: ClientProgramsProps) {
+/**
+ * The programs the client can open in the app (`users.availablePrograms`) and which one they follow
+ * (`users.currentProgram`). Adding or making a program current goes through `assignProgramToClient`, the same as the
+ * Assign program dialog, so the client gets the program's userPrograms doc and a scheduled workoutLog per day.
+ */
+export default function ClientPrograms({
+  client,
+  workoutLogs,
+  onCurrentProgramChange,
+  onProgramsChange,
+}: {
+  client: ClientProfile;
+  workoutLogs: Logs;
+  onCurrentProgramChange: (id: string, name: string) => void;
+  /** The client's program list changed (which program the app shows them may have too). */
+  onProgramsChange: () => void;
+}) {
+  const t = useMessages();
+  const copy = t.clientDetail;
   const toast = useToast();
-  const [availablePrograms, setAvailablePrograms] = useState<ProgramItem[]>([]);
-  const [allPrograms, setAllPrograms] = useState<ProgramItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [adding, setAdding] = useState(false);
-  const [removingId, setRemovingId] = useState<string | null>(null);
-  const [selectedProgramId, setSelectedProgramId] = useState("");
+  const [state, setState] = useState<LoadState<{ assigned: ProgramItem[]; all: ProgramItem[] }>>({ status: "loading" });
+  const [reloadKey, setReloadKey] = useState(0);
+  const [selectedId, setSelectedId] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
-  // Loads the client's assigned programs and the program list for the Add dropdown.
   useEffect(() => {
     let cancelled = false;
-    const fetchData = async () => {
-      if (!clientId) return;
-
-      try {
-        setLoading(true);
-        const userRef = doc(db, "users", clientId);
-        const userSnap = await getDoc(userRef);
-
-        if (!userSnap.exists()) {
-          setAvailablePrograms([]);
-          setAllPrograms([]);
-          return;
-        }
-
-        const data = userSnap.data();
-        const availableRefs = data?.availablePrograms ?? [];
-
-        // Resolve each ref to get program id and name
-        const resolved: ProgramItem[] = [];
-        for (const ref of availableRefs) {
-          if (ref?.path) {
-            try {
-              const programSnap = await getDoc(ref);
-              if (programSnap.exists()) {
-                const programData = programSnap.data() as { name?: string };
-                resolved.push({
-                  id: programSnap.id,
-                  name: programData?.name || "Unnamed Program",
-                });
-              }
-            } catch (err) {
-              console.error("Error resolving program ref:", err);
-            }
-          }
-        }
-
-        setAvailablePrograms(resolved);
-
-        // Fetch all programs for the Add dropdown
-        const programsSnapshot = await getDocs(collection(db, "programs"));
-        const all: ProgramItem[] = programsSnapshot.docs.map((d) => ({
-          id: d.id,
-          name: d.data().name || "Unnamed Program",
-        }));
-        setAllPrograms(all);
-      } catch (err) {
-        console.error("Error fetching client programs:", err);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    void fetchData();
+    (async () => {
+      const userSnap = await getDoc(doc(db, "users", client.id));
+      const refs = ((userSnap.data()?.availablePrograms ?? []) as unknown[]).filter(
+        (r): r is DocumentReference => !!r && typeof r === "object" && "path" in r
+      );
+      const [assignedSnaps, allSnap] = await Promise.all([
+        Promise.all(refs.map((ref) => getDoc(ref).catch(() => null))),
+        getDocs(collection(db, "programs")),
+      ]);
+      const assigned = assignedSnaps
+        .filter((s): s is NonNullable<typeof s> => !!s && s.exists())
+        .map((s) => programFrom(s.id, s.data()));
+      const all = allSnap.docs.map((d) => programFrom(d.id, d.data())).sort((a, b) => a.name.localeCompare(b.name));
+      if (!cancelled) setState({ status: "ready", data: { assigned, all } });
+    })().catch((error) => {
+      console.error("Error loading client programs:", error);
+      if (!cancelled) setState({ status: "error" });
+    });
     return () => {
       cancelled = true;
     };
-  }, [clientId]);
+  }, [client.id, reloadKey]);
 
-  const programsToAdd = allPrograms.filter(
-    (p) => !availablePrograms.some((ap) => ap.id === p.id)
+  const progress = useMemo(() => {
+    const map = new Map<string, { done: number; total: number }>();
+    if (workoutLogs.status !== "ready") return map;
+    for (const log of workoutLogs.data) {
+      if (!log.programId) continue;
+      const p = map.get(log.programId) ?? { done: 0, total: 0 };
+      p.total += 1;
+      if (log.status === "completed") p.done += 1;
+      map.set(log.programId, p);
+    }
+    return map;
+  }, [workoutLogs]);
+
+  const assigned = state.status === "ready" ? state.data.assigned : [];
+  const toAdd = state.status === "ready" ? state.data.all.filter((p) => !assigned.some((a) => a.id === p.id)) : [];
+  // Current first, then by name.
+  const sorted = [...assigned].sort(
+    (a, b) => Number(b.id === client.currentProgramId) - Number(a.id === client.currentProgramId) || a.name.localeCompare(b.name)
   );
 
-  const handleAdd = async () => {
-    if (!selectedProgramId || !clientId) return;
+  const accessLabel = (p: ProgramItem) =>
+    p.accessType === "paid" ? t.programs.paid : p.accessType === "assigned" ? t.programs.custom : t.programs.free;
 
-    const program = allPrograms.find((p) => p.id === selectedProgramId);
+  const add = async () => {
+    const program = toAdd.find((p) => p.id === selectedId);
     if (!program) return;
-
+    setBusyId(program.id);
     try {
-      setAdding(true);
-      const userRef = doc(db, "users", clientId);
-      const programRef = doc(db, "programs", selectedProgramId);
-      await updateDoc(userRef, {
-        availablePrograms: arrayUnion(programRef),
+      const ref = doc(db, "programs", program.id);
+      // A client with no current program starts following the first one they get.
+      const makeCurrent = !client.currentProgramId;
+      await updateDoc(doc(db, "users", client.id), {
+        availablePrograms: arrayUnion(ref),
+        ...(makeCurrent ? { currentProgram: ref } : {}),
       });
-      setAvailablePrograms((prev) => [...prev, program]);
-      setSelectedProgramId("");
-    } catch (err) {
-      console.error("Error adding program:", err);
-      toast.error("Failed to add program. Please try again.");
+      await assignProgramToClient(client.id, program.id, program.name);
+      setSelectedId("");
+      setState((s) => (s.status === "ready" ? { status: "ready", data: { ...s.data, assigned: [...s.data.assigned, program] } } : s));
+      if (makeCurrent) onCurrentProgramChange(program.id, program.name);
+      else {
+        workoutLogs.reload();
+        onProgramsChange();
+      }
+      toast.success(copy.programAdded(program.name));
+    } catch (error) {
+      console.error("Error adding program:", error);
+      toast.error(copy.programAddFailed);
     } finally {
-      setAdding(false);
+      setBusyId(null);
     }
   };
 
-  const handleRemove = async (programId: string) => {
-    if (!clientId) return;
-
+  const makeCurrent = async (program: ProgramItem) => {
+    setBusyId(program.id);
     try {
-      setRemovingId(programId);
-      const userRef = doc(db, "users", clientId);
-      const programRef = doc(db, "programs", programId);
-      await updateDoc(userRef, {
-        availablePrograms: arrayRemove(programRef),
-      });
-      setAvailablePrograms((prev) => prev.filter((p) => p.id !== programId));
-    } catch (err) {
-      console.error("Error removing program:", err);
-      toast.error("Failed to remove program. Please try again.");
+      await updateDoc(doc(db, "users", client.id), { currentProgram: doc(db, "programs", program.id) });
+      await assignProgramToClient(client.id, program.id, program.name);
+      onCurrentProgramChange(program.id, program.name);
+      toast.success(copy.programNowCurrent(program.name));
+    } catch (error) {
+      console.error("Error changing the current program:", error);
+      toast.error(copy.programChangeFailed);
     } finally {
-      setRemovingId(null);
+      setBusyId(null);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="bg-card rounded-xl border border-border shadow-sm p-8">
-        <div className="flex items-center justify-center">
-          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary" />
-        </div>
-        <p className="text-center text-sm text-muted-foreground mt-4">
-          Loading programs...
-        </p>
-      </div>
-    );
-  }
+  const remove = async (program: ProgramItem) => {
+    setBusyId(program.id);
+    try {
+      // The client's logs for it stay: their history isn't deleted, the program just leaves their list.
+      await updateDoc(doc(db, "users", client.id), { availablePrograms: arrayRemove(doc(db, "programs", program.id)) });
+      setState((s) =>
+        s.status === "ready" ? { status: "ready", data: { ...s.data, assigned: s.data.assigned.filter((p) => p.id !== program.id) } } : s
+      );
+      setConfirmRemoveId(null);
+      onProgramsChange();
+      toast.success(copy.programRemoved(program.name));
+    } catch (error) {
+      console.error("Error removing program:", error);
+      toast.error(copy.programRemoveFailed);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
-    <div className="bg-card rounded-xl border border-border shadow-sm p-6">
-      <div className="flex items-center justify-between mb-6">
-        <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
-          <BookOpen className="w-5 h-5 text-muted-foreground" />
-          Available Programs
-        </h2>
-        {programsToAdd.length > 0 && (
-          <div className="flex items-center gap-2">
+    <Panel
+      title={copy.programsTitle}
+      description={copy.programsHint}
+      action={
+        state.status === "ready" &&
+        toAdd.length > 0 && (
+          <>
             <select
-              value={selectedProgramId}
-              onChange={(e) => setSelectedProgramId(e.target.value)}
-              className="h-10 px-3 rounded-lg border border-border bg-card text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-ring min-w-[200px]"
+              value={selectedId}
+              onChange={(e) => setSelectedId(e.target.value)}
+              aria-label={copy.chooseProgram}
+              className="h-9 min-w-52 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
             >
-              <option value="">Select a program to add</option>
-              {programsToAdd.map((p) => (
+              <option value="">{copy.chooseProgram}</option>
+              {toAdd.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
                 </option>
               ))}
             </select>
-            <button
-              onClick={handleAdd}
-              disabled={!selectedProgramId || adding}
-              className="h-10 px-4 rounded-lg bg-action text-white text-sm font-medium hover:bg-action-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-            >
-              <Plus className="w-4 h-4" />
-              {adding ? "Adding..." : "Add"}
-            </button>
-          </div>
-        )}
-      </div>
-
-      {availablePrograms.length === 0 ? (
-        <div className="text-center py-12 border border-dashed border-border rounded-lg">
-          <BookOpen className="w-12 h-12 text-muted-foreground mx-auto mb-3 opacity-50" />
-          <p className="text-muted-foreground mb-4">No programs assigned yet</p>
-          {programsToAdd.length > 0 ? (
-            <div className="flex justify-center gap-2">
-              <select
-                value={selectedProgramId}
-                onChange={(e) => setSelectedProgramId(e.target.value)}
-                className="h-10 px-3 rounded-lg border border-border bg-card text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-ring min-w-[200px]"
-              >
-                <option value="">Select a program</option>
-                {programsToAdd.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                onClick={handleAdd}
-                disabled={!selectedProgramId || adding}
-                className="h-10 px-4 rounded-lg bg-action text-white text-sm font-medium hover:bg-action-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-              >
-                <Plus className="w-4 h-4" />
-                {adding ? "Adding..." : "Add Program"}
-              </button>
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              All programs have been assigned to this client
-            </p>
-          )}
+            <Button size="sm" className="h-9" onClick={() => void add()} disabled={!selectedId || busyId !== null}>
+              {busyId && busyId === selectedId ? <Loader2 className="animate-spin" /> : <Plus />}
+              {copy.add}
+            </Button>
+          </>
+        )
+      }
+      bodyClassName="px-0 pb-2 pt-3"
+    >
+      {state.status === "loading" && (
+        <p className="flex items-center gap-2 px-5 py-6 text-sm text-muted-foreground" role="status">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+          {copy.loadingPrograms}
+        </p>
+      )}
+      {state.status === "error" && (
+        <div role="alert" className="flex items-center justify-between px-5 py-4 text-sm text-destructive">
+          <span>{copy.loadFailed}</span>
+          <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="font-medium text-foreground hover:underline">
+            {copy.retry}
+          </button>
         </div>
-      ) : (
-        <ul className="space-y-2">
-          {availablePrograms.map((program) => (
-            <li
-              key={program.id}
-              className="flex items-center justify-between py-3 px-4 rounded-lg border border-border bg-muted/20 hover:bg-muted/30 transition-colors"
-            >
-              <span className="font-medium text-foreground">{program.name}</span>
-              <button
-                onClick={() => handleRemove(program.id)}
-                disabled={removingId === program.id}
-                className="h-8 px-3 rounded-lg text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors disabled:opacity-50 flex items-center gap-1.5"
-                aria-label={`Remove ${program.name}`}
-              >
-                <Trash2 className="w-4 h-4" />
-                {removingId === program.id ? "Removing..." : "Remove"}
-              </button>
-            </li>
-          ))}
+      )}
+      {state.status === "ready" && sorted.length === 0 && (
+        <div className="px-5 pb-3">
+          <EmptyState icon={<BookOpen className="h-5 w-5" />} title={copy.noPrograms} hint={copy.noProgramsHint} />
+        </div>
+      )}
+      {sorted.length > 0 && (
+        <ul className="divide-y divide-border border-t border-border">
+          {sorted.map((program) => {
+            const isCurrent = program.id === client.currentProgramId;
+            const p = progress.get(program.id);
+            const confirming = confirmRemoveId === program.id;
+            return (
+              <li key={program.id} className="px-5 py-3">
+                <div className="flex items-center gap-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate font-medium text-foreground">{program.name}</p>
+                      {isCurrent && <Badge tone="success">{copy.current}</Badge>}
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {[accessLabel(program), program.weeks ? t.programs.weekCount(program.weeks) : null]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  </div>
+                  {p && p.total > 0 && (
+                    <div className="hidden w-40 shrink-0 sm:block">
+                      <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+                        <span>{copy.workoutsDone(p.done, p.total)}</span>
+                      </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-beshaped-dark-green" style={{ width: `${Math.round((p.done / p.total) * 100)}%` }} />
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex w-44 shrink-0 items-center justify-end gap-1">
+                    {!isCurrent && (
+                      <Button variant="outline" size="sm" onClick={() => void makeCurrent(program)} disabled={busyId !== null}>
+                        {busyId === program.id && !confirming && <Loader2 className="animate-spin" />}
+                        {copy.makeCurrent}
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="w-8 px-0 text-muted-foreground hover:text-destructive"
+                      onClick={() => setConfirmRemoveId(program.id)}
+                      disabled={isCurrent || busyId !== null}
+                      title={isCurrent ? copy.cantRemoveCurrent : copy.removeProgram(program.name)}
+                      aria-label={copy.removeProgram(program.name)}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </div>
+                </div>
+                {confirming && (
+                  <div className="mt-3 flex flex-col gap-3 rounded-lg border border-border bg-muted/40 p-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-sm text-foreground">{copy.removeConfirm(program.name, client.name)}</p>
+                    <div className="flex shrink-0 gap-2">
+                      <Button variant="outline" size="sm" onClick={() => setConfirmRemoveId(null)} disabled={busyId !== null}>
+                        {copy.cancel}
+                      </Button>
+                      <Button variant="destructive" size="sm" onClick={() => void remove(program)} disabled={busyId !== null}>
+                        {busyId === program.id && <Loader2 className="animate-spin" />}
+                        {copy.remove}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
-    </div>
+    </Panel>
   );
 }

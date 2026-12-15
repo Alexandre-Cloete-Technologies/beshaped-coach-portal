@@ -46,7 +46,7 @@ function AccessTag({ accessType, price }: Pick<ProgramData, "accessType" | "pric
  */
 export default function ProgramCard({ program, onView, onEdit, onDelete }: ProgramCardProps) {
   const clients = program.activeClients ?? 0;
-  const byline = program.updatedAt || (program.createdBy ? `Created by ${program.createdBy}` : "");
+  const byline = program.updatedAt || (program.createdBy ? `Created by ${program.createdBy === "admin" ? "an admin" : "a coach"}` : "");
 
   return (
     <article

@@ -50,7 +50,10 @@ function parseLogWeight(d: DocumentData): number | null {
   return typeof w === "number" ? w : Number(w) || null;
 }
 
-/** Latest body weight from `bodyWeightLogs` (by `photoTakenDate`), with change vs previous log. */
+/** When a weigh-in was for: the app's `dateOfBodyWeightRecord`, else when it was saved. */
+const weighInDate = (d: DocumentData) => toDateValue(d.dateOfBodyWeightRecord ?? d.createdAt);
+
+/** Latest body weight from `bodyWeightLogs` (by weigh-in date), with change vs previous log. */
 async function fetchLatestBodyweight(userId: string) {
   const snapshot = await getDocs(
     query(collection(db, "bodyWeightLogs"), where("userId", "==", userId))
@@ -60,7 +63,7 @@ async function fetchLatestBodyweight(userId: string) {
   }
 
   const logs = snapshot.docs.map((d) => d.data());
-  logs.sort((a, b) => toDateValue(b.photoTakenDate).getTime() - toDateValue(a.photoTakenDate).getTime());
+  logs.sort((a, b) => weighInDate(b).getTime() - weighInDate(a).getTime());
 
   const latestLog = logs[0];
   const weight = parseLogWeight(latestLog);
@@ -88,6 +91,19 @@ type ProgramDoc = {
   programName?: string;
 };
 
+type ClientFilter = "all" | "active" | "quiet" | "no-program";
+
+/** A client counts as quiet after this many days without a finished workout (or with none yet). */
+const QUIET_AFTER_DAYS = 7;
+
+function matchesFilter(client: ClientData, filter: ClientFilter, now: number): boolean {
+  if (filter === "all") return true;
+  if (filter === "no-program") return client.activity.totalInProgram === 0;
+  const last = client.activity.lastWorkoutAt;
+  const recent = last !== null && now - last.getTime() < QUIET_AFTER_DAYS * 86_400_000;
+  return filter === "active" ? recent : !recent;
+}
+
 export default function Home() {
   const { uid, role } = useSignedInCoach();
   const [clients, setClients] = useState<ClientData[]>([]);
@@ -95,6 +111,9 @@ export default function Home() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [filter, setFilter] = useState<ClientFilter>("all");
+  // Fixed for the visit, so the filters don't shift while the coach reads the page.
+  const [now] = useState(() => Date.now());
   // Bumped to load again (after an add, save or delete); the load lives in the effect below.
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -233,20 +252,35 @@ export default function Home() {
   /** Only the first load shows a full grid skeleton; refetches keep existing cards (and browser-cached avatars) visible. */
   const showInitialLoadPlaceholder = loading && clients.length === 0;
 
-  // Filter clients based on search query
-  const filteredClients = useMemo(() => {
-    if (!searchQuery.trim()) {
-      return clients;
-    }
+  const filterOptions = useMemo(
+    () =>
+      (
+        [
+          { value: "all", label: "All" },
+          { value: "active", label: "Trained this week" },
+          { value: "quiet", label: `No workout in ${QUIET_AFTER_DAYS}+ days` },
+          { value: "no-program", label: "No program" },
+        ] as const
+      ).map((option) => ({
+        ...option,
+        count: clients.filter((client) => matchesFilter(client, option.value, now)).length,
+      })),
+    [clients, now]
+  );
 
-    const query = searchQuery.toLowerCase();
+  // Clients matching the search (name, program or goals) and the chosen filter
+  const filteredClients = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
     return clients.filter((client) => {
-      const name = client.name.toLowerCase();
-      const program = client.currentProgram.toLowerCase();
-      
-      return name.includes(query) || program.includes(query);
+      if (!matchesFilter(client, filter, now)) return false;
+      if (!query) return true;
+      return [client.name, client.currentProgram, client.goals ?? ""].some((text) =>
+        text.toLowerCase().includes(query)
+      );
     });
-  }, [clients, searchQuery]);
+  }, [clients, searchQuery, filter, now]);
+
+  const isFiltered = searchQuery.trim() !== "" || filter !== "all";
 
   return (
     <div className="min-h-screen bg-background">
@@ -254,8 +288,8 @@ export default function Home() {
       <Sidebar />
 
       {/* Main Content */}
-      <main className="ml-[220px] min-h-screen">
-        <div className="p-8">
+      <main className="lg:ml-[220px] min-h-screen">
+        <div className="p-4 sm:p-6 lg:p-8">
           <PageHeader
             title="Dashboard"
             description="Your clients' progress at a glance"
@@ -271,7 +305,14 @@ export default function Home() {
 
           {/* Search Bar */}
           <div className="mb-8">
-            <SearchBar value={searchQuery} onChange={setSearchQuery} />
+            <SearchBar
+              value={searchQuery}
+              onChange={setSearchQuery}
+              placeholder="Search by name, program or goal…"
+              filters={filterOptions}
+              filter={filter}
+              onFilterChange={setFilter}
+            />
           </div>
 
           {/* Client Cards Grid */}
@@ -289,14 +330,17 @@ export default function Home() {
             ) : (
               <div className="col-span-full text-center py-12">
                 <p className="text-muted-foreground mb-2">
-                  {searchQuery ? "No clients found matching your search" : "No clients yet"}
+                  {isFiltered ? "No clients match this search or filter" : "No clients yet"}
                 </p>
-                {searchQuery && (
+                {isFiltered && (
                   <button
-                    onClick={() => setSearchQuery("")}
+                    onClick={() => {
+                      setSearchQuery("");
+                      setFilter("all");
+                    }}
                     className="text-primary hover:underline text-sm"
                   >
-                    Clear search
+                    Show all clients
                   </button>
                 )}
               </div>
