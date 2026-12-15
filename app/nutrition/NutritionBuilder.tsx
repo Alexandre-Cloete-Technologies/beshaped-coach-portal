@@ -2,56 +2,235 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { BookOpen, Check, Loader2, Plus, UtensilsCrossed } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { FirebaseError } from "firebase/app";
+import { doc, getDoc } from "firebase/firestore";
+import { Archive, BookOpen, Check, Loader2, Plus, StickyNote, UtensilsCrossed } from "lucide-react";
+import { db } from "@/lib/firebase/config";
+import { useSignedInCoach } from "@/lib/auth/AuthProvider";
+import { isClientInScope } from "@/lib/coachScope";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
 import Breadcrumbs from "../components/Breadcrumbs";
 import MealCard from "./components/MealCard";
 import MacroSummary from "./components/MacroSummary";
 import MacroPie from "./components/MacroPie";
 import SavedMealPicker from "./components/SavedMealPicker";
+import { ClientMessageCard, GuidelinesCard, SupplementsCard } from "./components/PlanContent";
+import DayTypeBar from "./components/DayTypeBar";
 import Toast, { useToast } from "./components/Toast";
+import NutritionDataGate, { NutritionLoadError } from "./components/NutritionDataGate";
+import { NutritionSkeleton } from "./components/NutritionShell";
 import {
   MACRO_META,
   MacroGoals,
   MacroKey,
   Meal,
   NutritionPlan,
+  PlanDay,
+  planDays,
   formatGrams,
   formatKcal,
   macroGoalIsSet,
   macroGoalShares,
+  macroRangeForMeals,
   macrosForMeal,
   newId,
   sumMacros,
 } from "./lib/foods";
-import { getPlan, savePlan } from "./lib/planStore";
+import { getPlanDefaults, mergeDefaultGuidelines, savePlanDefaults } from "./lib/planDefaults";
+import { getPlan, planStore, savePlan, usePlans } from "./lib/planStore";
 import { useSaveShortcut, useUnsavedChangesWarning } from "./lib/useEditorGuards";
 import { SavedMeal, copyOfMeal, guessCategory, saveSavedMeal } from "./lib/savedMeals";
+import { foodStore, useFoods } from "./lib/foodItems";
+import { canEditLibraryDoc } from "./lib/liveCollection";
+import { getClientPlan, planFromClientPlan, saveClientPlan, type ClientPlan } from "./lib/clientPlans";
+import { useAssignErrorMessage } from "./lib/useAssignErrorMessage";
 
 const dashedButtonClass =
   "flex items-center justify-center gap-2 rounded-xl border border-dashed border-border py-4 text-sm font-medium text-muted-foreground transition-colors hover:border-beshaped-dark-green hover:text-beshaped-dark-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 const snapshotOf = (p: NutritionPlan) =>
-  JSON.stringify({ name: p.name, meals: p.meals, notes: p.notes ?? "", goals: p.goals ?? {} });
+  JSON.stringify({
+    name: p.name,
+    days: planDays(p),
+    notes: p.notes ?? "",
+    clientMessage: p.clientMessage ?? {},
+    guidelines: p.guidelines ?? [],
+    supplements: p.supplements ?? [],
+    supplementsFromCoach: p.supplementsFromCoach ?? false,
+  });
+
+/** The editable plan from a stored one (or a just-saved one), without storage fields like id and dates. */
+const planFields = (p: NutritionPlan): NutritionPlan => ({
+  name: p.name,
+  days: planDays(p),
+  meals: p.meals,
+  notes: p.notes ?? "",
+  goals: p.goals,
+  clientMessage: p.clientMessage,
+  guidelines: p.guidelines,
+  supplements: p.supplements,
+  supplementsFromCoach: p.supplementsFromCoach,
+});
 
 interface InitialState {
   plan: NutritionPlan;
   snapshot: string;
   notFound: boolean;
+  /** Who wrote the stored template (null for a new one or a client's plan). */
+  createdBy: string | null;
 }
 
-function loadInitial(planId?: string): InitialState {
-  const empty: NutritionPlan = { name: "", meals: [], notes: "" };
-  if (!planId) return { plan: empty, snapshot: snapshotOf(empty), notFound: false };
+const EMPTY_PLAN: NutritionPlan = planFields({ name: "", meals: [], notes: "" });
+
+function loadTemplate(planId?: string): InitialState {
+  if (!planId) return { plan: EMPTY_PLAN, snapshot: snapshotOf(EMPTY_PLAN), notFound: false, createdBy: null };
   const stored = getPlan(planId);
-  if (!stored) return { plan: empty, snapshot: snapshotOf(empty), notFound: true };
-  const plan = { name: stored.name, meals: stored.meals, notes: stored.notes ?? "", goals: stored.goals };
-  return { plan, snapshot: snapshotOf(plan), notFound: false };
+  if (!stored) return { plan: EMPTY_PLAN, snapshot: snapshotOf(EMPTY_PLAN), notFound: true, createdBy: null };
+  const plan = planFields(stored);
+  return { plan, snapshot: snapshotOf(plan), notFound: false, createdBy: stored.createdBy };
 }
 
-/** Client-only (reads localStorage on first render); load via next/dynamic with ssr: false. */
-export default function NutritionBuilder({ planId: initialPlanId }: { planId?: string }) {
-  const [initial] = useState(() => loadInitial(initialPlanId));
+/** A client's own copy, opened from their page: who it belongs to and whether it is still the one they follow. */
+interface ClientContext {
+  clientPlanId: string;
+  clientId: string;
+  clientName: string;
+  archived: boolean;
+}
+
+/**
+ * The plan builder. With `planId` (or nothing, for a new plan) it edits a template in the library; with
+ * `clientPlanId` it edits one client's own copy (userNutritionPlans), which never changes the template.
+ * Load via next/dynamic with ssr: false.
+ */
+export default function NutritionBuilder({ planId, clientPlanId }: { planId?: string; clientPlanId?: string }) {
+  if (clientPlanId) return <ClientPlanBuilder clientPlanId={clientPlanId} />;
+  return <TemplateBuilder planId={planId} />;
+}
+
+function TemplateBuilder({ planId }: { planId?: string }) {
+  const plans = usePlans();
+  const foods = useFoods();
+  return (
+    <NutritionDataGate
+      snapshots={[plans, foods]}
+      onRetry={() => {
+        void planStore.ready();
+        void foodStore.ready();
+      }}
+    >
+      <TemplateBuilderLoaded planId={planId} />
+    </NutritionDataGate>
+  );
+}
+
+function TemplateBuilderLoaded({ planId }: { planId?: string }) {
+  const [initial] = useState(() => loadTemplate(planId));
+  return <BuilderContent initial={initial} initialPlanId={planId} />;
+}
+
+type ClientLoad =
+  | { state: "loading" }
+  | { state: "error"; reason: "missing" | "failed" }
+  | { state: "ready"; plan: ClientPlan; clientName: string };
+
+function ClientPlanBuilder({ clientPlanId }: { clientPlanId: string }) {
+  const foods = useFoods();
+  const copy = useMessages().nutritionData;
+  const { uid, role } = useSignedInCoach();
+  const [load, setLoad] = useState<ClientLoad>({ state: "loading" });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const plan = await getClientPlan(clientPlanId);
+        if (!plan) {
+          if (!cancelled) setLoad({ state: "error", reason: "missing" });
+          return;
+        }
+        const user = await getDoc(doc(db, "users", plan.userId));
+        // Only the client's own coach (or an admin) opens it; anyone else sees "not found", as on the client page.
+        if (!user.exists() || !isClientInScope({ uid, role }, user.data())) {
+          if (!cancelled) setLoad({ state: "error", reason: "missing" });
+          return;
+        }
+        const clientName = String(user.get("displayName") || user.get("username") || user.get("email") || copy.aClient);
+        if (!cancelled) setLoad({ state: "ready", plan, clientName });
+      } catch (error) {
+        // Another coach's client's plan reads as missing, the same as on the client page.
+        if (error instanceof FirebaseError && error.code === "permission-denied") {
+          if (!cancelled) setLoad({ state: "error", reason: "missing" });
+          return;
+        }
+        console.error("Error loading the client's nutrition plan:", error);
+        if (!cancelled) setLoad({ state: "error", reason: "failed" });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [clientPlanId, attempt, copy.aClient, uid, role]);
+
+  if (load.state === "error" && load.reason === "missing") return <ClientPlanMissing />;
+  const retry = () => {
+    setLoad({ state: "loading" });
+    setAttempt((n) => n + 1);
+    void foodStore.ready();
+  };
+  if (load.state === "error") return <NutritionLoadError onRetry={retry} />;
+  if (load.state === "loading") return <NutritionSkeleton />;
+  const plan = planFields(planFromClientPlan(load.plan));
+  return (
+    <NutritionDataGate snapshots={[foods]} onRetry={retry}>
+      <BuilderContent
+        initial={{ plan, snapshot: snapshotOf(plan), notFound: false, createdBy: null }}
+        client={{
+          clientPlanId,
+          clientId: load.plan.userId,
+          clientName: load.clientName,
+          archived: load.plan.status === "archived",
+        }}
+      />
+    </NutritionDataGate>
+  );
+}
+
+function ClientPlanMissing() {
+  const copy = useMessages().nutritionData;
+  return (
+    <div className="w-full p-8">
+      <Breadcrumbs items={[{ label: copy.clients, href: "/clients" }, { label: copy.clientPlanMissing }]} />
+      <div className="mt-6 rounded-xl border border-border bg-card px-6 py-16 text-center">
+        <h1 className="text-lg font-semibold text-card-foreground">{copy.clientPlanMissing}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{copy.clientPlanMissingHint}</p>
+        <Link
+          href="/clients"
+          className="mt-6 inline-flex items-center rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+        >
+          {copy.backToClients}
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function BuilderContent({
+  initial,
+  initialPlanId,
+  client,
+}: {
+  initial: InitialState;
+  initialPlanId?: string;
+  /** Set when editing a client's own copy instead of a template. */
+  client?: ClientContext;
+}) {
+  const router = useRouter();
+  const author = useSignedInCoach();
+  const errorMessage = useAssignErrorMessage();
+  const data = useMessages().nutritionData;
   const [planId, setPlanId] = useState(initialPlanId);
   const [plan, setPlan] = useState<NutritionPlan>(initial.plan);
   const [savedSnapshot, setSavedSnapshot] = useState(initial.snapshot);
@@ -60,29 +239,150 @@ export default function NutritionBuilder({ planId: initialPlanId }: { planId?: s
   const [notesDraft, setNotesDraft] = useState("");
   const [savedPicker, setSavedPicker] = useState<"empty" | "footer" | null>(null);
   const copy = useMessages().nutrition;
+  const { locale } = useLocale();
   const mealSuggestions = [1, 2, 3, 4].map((n) => copy.mealNumber(n));
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
 
-  const isNew = !planId;
+  const isNew = !client && !planId;
   const isDirty = snapshotOf(plan) !== savedSnapshot;
-  const totals = useMemo(() => sumMacros(plan.meals.map(macrosForMeal)), [plan.meals]);
+  // Another coach's template opens read-and-copy: saving makes the caller's own copy. A stopped client plan is history.
+  const readOnly = client?.archived === true;
+  const ownsPlan = client ? true : isNew || canEditLibraryDoc(initial.createdBy, author);
+  const extra = useMessages().nutritionExtra;
 
-  const save = () => {
-    if (saving || !isDirty) return;
-    setSaving(true);
+  // Day types: the selected one's meals and targets are what the page edits below.
+  const days = planDays(plan);
+  const [activeDayId, setActiveDayId] = useState(() => days[0].id);
+  const activeDay = days.find((d) => d.id === activeDayId) ?? days[0];
+  const meals = activeDay.meals;
+  const totals = useMemo(() => sumMacros(meals.map(macrosForMeal)), [meals]);
+  const dayRange = useMemo(() => macroRangeForMeals(meals), [meals]);
+
+  const updateDay = (dayId: string, change: (d: PlanDay) => PlanDay) =>
+    setPlan((p) => ({ ...p, days: planDays(p).map((d) => (d.id === dayId ? change(d) : d)) }));
+  const setDayMeals = (dayId: string, change: (meals: Meal[]) => Meal[]) =>
+    updateDay(dayId, (d) => ({ ...d, meals: change(d.meals) }));
+
+  const dayLabel = (d: PlanDay) => d.name.trim() || extra.everyDay;
+
+  /** A weekday belongs to one day type: giving it to this one takes it off the others. */
+  const setWeekdays = (dayId: string, weekdays: number[]) =>
+    setPlan((p) => ({
+      ...p,
+      days: planDays(p).map((d) =>
+        d.id === dayId
+          ? { ...d, weekdays: [...weekdays].sort() }
+          : { ...d, weekdays: d.weekdays.filter((w) => !weekdays.includes(w)) }
+      ),
+    }));
+
+  const addDay = (mode: "copy" | "empty") => {
+    const current = planDays(plan);
+    // A plan's first split: its unnamed "every day" becomes the training day.
+    const named =
+      current.length === 1 && !current[0].name.trim() ? [{ ...current[0], name: extra.dayPresets[0] }] : current;
+    const used = new Set(named.map((d) => d.name.trim().toLowerCase()));
+    const source = named.find((d) => d.id === activeDay.id) ?? named[0];
+    // Training day ↔ rest day: the new one is whichever type isn't used yet, else the opposite of the current.
+    const [training, rest] = extra.dayPresets;
+    const name =
+      extra.dayPresets.find((p) => !used.has(p.toLowerCase())) ??
+      (source.name.trim().toLowerCase() === training.toLowerCase() ? rest : training);
+    const day: PlanDay = {
+      id: newId(),
+      name,
+      weekdays: [],
+      meals: mode === "copy" ? source.meals.map(copyOfMeal) : [],
+      goals: mode === "copy" && source.goals ? { ...source.goals } : undefined,
+    };
+    setPlan((p) => ({ ...p, days: [...named, day] }));
+    setActiveDayId(day.id);
+  };
+
+  const deleteDay = (dayId: string) => {
+    const current = planDays(plan);
+    const index = current.findIndex((d) => d.id === dayId);
+    if (index === -1 || current.length < 2) return;
+    const removed = current[index];
+    setPlan((p) => ({ ...p, days: planDays(p).filter((d) => d.id !== dayId) }));
+    setActiveDayId(current[index === 0 ? 1 : index - 1].id);
+    showToast({
+      message: extra.dayDeleted(dayLabel(removed)),
+      action: {
+        label: copy.undo,
+        onClick: () => {
+          setPlan((p) => {
+            const next = [...planDays(p)];
+            next.splice(Math.min(index, next.length), 0, removed);
+            return { ...p, days: next };
+          });
+          setActiveDayId(removed.id);
+        },
+      },
+    });
+  };
+
+  const loadDefaults = async () => {
+    let defaults;
     try {
-      const saved = savePlan({ ...plan, name: plan.name.trim() || copy.untitled, id: planId });
-      const next = { name: saved.name, meals: saved.meals, notes: saved.notes ?? "", goals: saved.goals };
-      setPlan(next);
-      setSavedSnapshot(snapshotOf(next));
-      if (!planId) {
-        setPlanId(saved.id);
-        window.history.replaceState(null, "", `/nutrition/${saved.id}`);
+      defaults = await getPlanDefaults(author.uid);
+    } catch (error) {
+      console.error("Error loading plan defaults:", error);
+      showToast({ message: data.defaultsFailed });
+      return;
+    }
+    if (!defaults) {
+      showToast({ message: extra.noDefaults });
+      return;
+    }
+    setPlan((p) => ({
+      ...p,
+      guidelines: mergeDefaultGuidelines(p.guidelines ?? [], defaults.guidelines),
+      clientMessage: p.clientMessage?.message?.trim()
+        ? p.clientMessage
+        : { ...p.clientMessage, message: defaults.message ?? p.clientMessage?.message },
+    }));
+    showToast({ message: extra.defaultsLoaded });
+  };
+
+  const saveDefaults = async () => {
+    try {
+      await savePlanDefaults(author.uid, plan.guidelines ?? [], plan.clientMessage?.message);
+      showToast({ message: extra.defaultsSaved });
+    } catch (error) {
+      console.error("Error saving plan defaults:", error);
+      showToast({ message: data.defaultsFailed });
+    }
+  };
+
+  const save = async () => {
+    if (saving || readOnly || (ownsPlan && !isDirty)) return;
+    setSaving(true);
+    const named = { ...plan, name: plan.name.trim() || copy.untitled };
+    try {
+      if (client) {
+        await saveClientPlan(client.clientPlanId, named, author);
+        setPlan(named);
+        setSavedSnapshot(snapshotOf(named));
+        showToast({ message: data.clientPlanSaved(client.clientName) });
+      } else if (!ownsPlan) {
+        const newPlanId = await savePlan({ ...named, id: undefined }, author);
+        setSavedSnapshot(snapshotOf(plan));
+        router.replace(`/nutrition/${newPlanId}`);
+        showToast({ message: data.copySaved });
+      } else {
+        const savedId = await savePlan({ ...named, id: planId }, author);
+        setPlan(named);
+        setSavedSnapshot(snapshotOf(named));
+        if (!planId) {
+          setPlanId(savedId);
+          window.history.replaceState(null, "", `/nutrition/${savedId}`);
+        }
+        showToast({ message: isNew ? copy.planCreated : copy.changesSaved });
       }
-      showToast({ message: isNew ? copy.planCreated : copy.changesSaved });
     } catch (error) {
       console.error("Error saving nutrition plan:", error);
-      showToast({ message: copy.saveFailed });
+      showToast({ message: errorMessage(error, copy.saveFailed) });
     } finally {
       setSaving(false);
     }
@@ -109,65 +409,67 @@ export default function NutritionBuilder({ planId: initialPlanId }: { planId?: s
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [notesOpen]);
 
-  useSaveShortcut(save);
-  useUnsavedChangesWarning(isDirty, copy.leaveWarning);
+  useSaveShortcut(() => void save());
+  useUnsavedChangesWarning(isDirty && !readOnly, copy.leaveWarning);
 
   const nextMealName = () => {
-    const used = new Set(plan.meals.map((m) => m.name));
+    const used = new Set(meals.map((m) => m.name));
     let n = 1;
     while (used.has(copy.mealNumber(n))) n += 1;
     return copy.mealNumber(n);
   };
 
   const addMeal = (name = nextMealName()) =>
-    setPlan((p) => ({ ...p, meals: [...p.meals, { id: newId(), name, items: [] }] }));
+    setDayMeals(activeDay.id, (ms) => [...ms, { id: newId(), name, items: [] }]);
 
-  const updateMeal = (meal: Meal) =>
-    setPlan((p) => ({ ...p, meals: p.meals.map((m) => (m.id === meal.id ? meal : m)) }));
+  const updateMeal = (meal: Meal) => setDayMeals(activeDay.id, (ms) => ms.map((m) => (m.id === meal.id ? meal : m)));
 
   const deleteMeal = (mealId: string) => {
-    const index = plan.meals.findIndex((m) => m.id === mealId);
+    const dayId = activeDay.id;
+    const index = meals.findIndex((m) => m.id === mealId);
     if (index === -1) return;
-    const removed = plan.meals[index];
-    setPlan((p) => ({ ...p, meals: p.meals.filter((m) => m.id !== mealId) }));
+    const removed = meals[index];
+    setDayMeals(dayId, (ms) => ms.filter((m) => m.id !== mealId));
     showToast({
       message: copy.deletedNamed(removed.name || copy.mealFallback),
       action: {
         label: copy.undo,
         onClick: () =>
-          setPlan((p) => {
-            const meals = [...p.meals];
-            meals.splice(Math.min(index, meals.length), 0, removed);
-            return { ...p, meals };
+          setDayMeals(dayId, (ms) => {
+            const next = [...ms];
+            next.splice(Math.min(index, next.length), 0, removed);
+            return next;
           }),
       },
     });
   };
 
   const addSavedMeal = (saved: SavedMeal) => {
-    setPlan((p) => ({ ...p, meals: [...p.meals, copyOfMeal(saved)] }));
+    setDayMeals(activeDay.id, (ms) => [...ms, copyOfMeal(saved)]);
     setSavedPicker(null);
     showToast({ message: copy.addedNamed(saved.name) });
   };
 
-  const saveMealToLibrary = (meal: Meal) => {
-    const saved = saveSavedMeal(
-      { ...copyOfMeal(meal), category: guessCategory(meal.name) },
-      copy.untitledMeal
-    );
-    showToast({ message: copy.savedToLibrary(saved.name) });
+  const saveMealToLibrary = async (meal: Meal) => {
+    try {
+      await saveSavedMeal({ ...copyOfMeal(meal), category: guessCategory(meal.name) }, copy.untitledMeal, author);
+      showToast({ message: copy.savedToLibrary(meal.name.trim() || copy.untitledMeal) });
+    } catch (error) {
+      console.error("Error saving meal to the library:", error);
+      showToast({ message: errorMessage(error, copy.mealSaveFailed) });
+    }
   };
 
   if (initial.notFound) {
     return (
-      <div className="mx-auto max-w-6xl p-8">
+      <div className="w-full p-8">
         <Breadcrumbs items={[{ label: copy.title, href: "/nutrition" }, { label: copy.notFound }]} />
         <div className="mt-6 rounded-xl border border-border bg-card px-6 py-16 text-center">
           <h1 className="text-lg font-semibold text-card-foreground">{copy.missingTitle}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{copy.missingHint}</p>
           <Link
             href="/nutrition"
-            className="mt-6 inline-flex items-center rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+            className="mt-6 inline-flex items-center rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
           >
             {copy.backToPlans}
           </Link>
@@ -176,19 +478,38 @@ export default function NutritionBuilder({ planId: initialPlanId }: { planId?: s
     );
   }
 
-  const hasMeals = plan.meals.length > 0;
-  const status = saving ? copy.saving : isDirty ? copy.unsaved : isNew ? copy.notSavedYet : copy.allSaved;
+  const hasMeals = meals.length > 0;
+  const status = saving
+    ? copy.saving
+    : readOnly
+      ? data.archivedPlanStatus
+      : !ownsPlan
+        ? data.othersPlanStatus
+        : isDirty
+          ? copy.unsaved
+          : isNew
+            ? copy.notSavedYet
+            : copy.allSaved;
+  const saveLabel = client ? data.saveForClient : !ownsPlan ? data.saveAsMyCopy : isNew ? copy.createPlan : copy.saveChanges;
 
   return (
     <>
-      <div className="mx-auto max-w-6xl p-8">
+      <div className="w-full p-8">
         <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div className="min-w-0 flex-1">
             <Breadcrumbs
-              items={[
-                { label: copy.title, href: "/nutrition" },
-                { label: isNew ? copy.newPlan : plan.name || copy.untitled },
-              ]}
+              items={
+                client
+                  ? [
+                      { label: data.clients, href: "/clients" },
+                      { label: client.clientName, href: `/clients/${client.clientId}?tab=nutrition` },
+                      { label: plan.name || copy.untitled },
+                    ]
+                  : [
+                      { label: copy.title, href: "/nutrition" },
+                      { label: isNew ? copy.newPlan : plan.name || copy.untitled },
+                    ]
+              }
             />
             <input
               value={plan.name}
@@ -197,24 +518,37 @@ export default function NutritionBuilder({ planId: initialPlanId }: { planId?: s
               placeholder={copy.untitled}
               className="w-full max-w-xl bg-transparent py-0.5 text-4xl font-normal tracking-tight text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
             />
-            <div className="mt-3 flex items-start justify-between gap-6">
-              <p className="max-w-xl text-sm text-muted-foreground">{copy.builderHint}</p>
+            <p className="mt-3 max-w-xl text-sm text-muted-foreground">
+              {client
+                ? readOnly
+                  ? data.clientPlanOwnCopy(client.clientName)
+                  : data.clientPlanHint(client.clientName)
+                : copy.builderHint}
+            </p>
+            {/* The staff-only note sits under the hint as one quiet line, not a box beside the title. */}
+            {!client && (
               <button
                 type="button"
                 onClick={openNotes}
-                className="h-16 w-52 shrink-0 rounded-md border border-border bg-muted/50 px-3 py-2 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="mt-3 flex max-w-xl items-start gap-2 rounded-md text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <span className="block text-xs font-medium text-foreground">{copy.notes}</span>
-                <span className={`mt-1 line-clamp-2 block text-xs ${plan.notes?.trim() ? "text-foreground" : "text-muted-foreground"}`}>
-                  {plan.notes?.trim() || copy.notesHint}
+                <StickyNote className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden />
+                <span className="min-w-0">
+                  <span className="font-medium text-foreground">{copy.notes}</span>
+                  <span className="text-muted-foreground"> · </span>
+                  <span className={`line-clamp-1 inline ${plan.notes?.trim() ? "text-foreground" : "text-muted-foreground underline-offset-2 hover:underline"}`}>
+                    {plan.notes?.trim() || copy.notesHint}
+                  </span>
                 </span>
               </button>
-            </div>
-            <GoalFields
-              goals={plan.goals}
-              totals={totals}
-              onChange={(key, value) => setPlan((p) => ({ ...p, goals: { ...p.goals, [key]: value } }))}
-            />
+            )}
+            {readOnly && (
+              <p className="mt-3 inline-flex items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-sm text-muted-foreground">
+                <Archive className="h-4 w-4" aria-hidden />
+                {data.archivedPlanHint}
+              </p>
+            )}
+
           </div>
 
           <div className="flex shrink-0 items-center gap-3 self-start md:self-auto">
@@ -222,36 +556,61 @@ export default function NutritionBuilder({ planId: initialPlanId }: { planId?: s
               className={`flex items-center gap-1.5 text-sm ${isDirty ? "text-foreground" : "text-muted-foreground"}`}
               aria-live="polite"
             >
-              {isDirty ? (
+              {isDirty && ownsPlan && !readOnly ? (
                 <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden />
-              ) : !isNew && !saving ? (
+              ) : !isNew && !saving && ownsPlan && !readOnly ? (
                 <Check className="h-4 w-4" aria-hidden />
               ) : null}
               {status}
             </span>
-            <button
-              type="button"
-              onClick={save}
-              disabled={!isDirty || saving}
-              title={copy.saveShortcut}
-              className="inline-flex items-center gap-2 rounded-lg bg-beshaped-dark-green px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-beshaped-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-beshaped-dark-green"
-            >
-              {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-              {isNew ? copy.createPlan : copy.saveChanges}
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => void save()}
+                disabled={(ownsPlan && !isDirty) || saving}
+                title={copy.saveShortcut}
+                className="inline-flex items-center gap-2 rounded-lg bg-action px-4 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-action-hover"
+              >
+                {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+                {saveLabel}
+              </button>
+            )}
           </div>
         </div>
 
-        {hasMeals ? (
-          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
-            <div className="space-y-4">
-              {plan.meals.map((meal) => (
+        {/* Totals sit beside the meals once there are some; until then the plan uses the full width. */}
+        <div className={`grid grid-cols-1 items-start gap-6 ${hasMeals ? "lg:grid-cols-[minmax(0,1fr)_300px]" : ""}`}>
+          <div className="space-y-4">
+            <ClientMessageCard
+              value={plan.clientMessage}
+              onChange={(clientMessage) => setPlan((p) => ({ ...p, clientMessage }))}
+            />
+            <DayTypeBar
+              days={days}
+              activeId={activeDay.id}
+              onSelect={setActiveDayId}
+              onRename={(id, name) => updateDay(id, (d) => ({ ...d, name }))}
+              onWeekdays={setWeekdays}
+              onAdd={addDay}
+              onDelete={deleteDay}
+            >
+              <GoalFields
+                goals={activeDay.goals}
+                totals={totals}
+                onChange={(key, value) =>
+                  updateDay(activeDay.id, (d) => ({ ...d, goals: { ...d.goals, [key]: value } }))
+                }
+              />
+            </DayTypeBar>
+            {hasMeals ? (
+              <>
+              {meals.map((meal) => (
                 <MealCard
                   key={meal.id}
                   meal={meal}
                   onChange={updateMeal}
                   onDelete={() => deleteMeal(meal.id)}
-                  onSaveToLibrary={() => saveMealToLibrary(meal)}
+                  onSaveToLibrary={() => void saveMealToLibrary(meal)}
                 />
               ))}
               <div className="relative flex gap-3">
@@ -276,13 +635,8 @@ export default function NutritionBuilder({ planId: initialPlanId }: { planId?: s
                   <SavedMealPicker placement="above" onSelect={addSavedMeal} onClose={() => setSavedPicker(null)} />
                 )}
               </div>
-            </div>
-            <div className="space-y-4 lg:sticky lg:top-8">
-              <MacroSummary totals={totals} mealCount={plan.meals.length} goals={plan.goals} />
-              <MacroPie totals={totals} />
-            </div>
-          </div>
-        ) : (
+              </>
+            ) : (
           <div className="flex flex-col items-center rounded-xl border border-dashed border-border bg-card px-6 py-16 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-beshaped-green/10 text-beshaped-dark-green">
               <UtensilsCrossed className="h-6 w-6" />
@@ -295,7 +649,7 @@ export default function NutritionBuilder({ planId: initialPlanId }: { planId?: s
                   key={name}
                   type="button"
                   onClick={() => addMeal(name)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium text-foreground transition-colors hover:border-beshaped-dark-green hover:text-beshaped-dark-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground transition-colors hover:border-beshaped-dark-green hover:text-beshaped-dark-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <Plus className="h-4 w-4" />
                   {name}
@@ -317,7 +671,32 @@ export default function NutritionBuilder({ planId: initialPlanId }: { planId?: s
               )}
             </div>
           </div>
-        )}
+            )}
+            <GuidelinesCard
+              guidelines={plan.guidelines ?? []}
+              onChange={(guidelines) => setPlan((p) => ({ ...p, guidelines }))}
+              onLoadDefaults={() => void loadDefaults()}
+              onSaveDefaults={() => void saveDefaults()}
+            />
+            <SupplementsCard
+              supplements={plan.supplements ?? []}
+              fromCoach={plan.supplementsFromCoach ?? false}
+              onChange={(supplements) => setPlan((p) => ({ ...p, supplements }))}
+              onFromCoachChange={(supplementsFromCoach) => setPlan((p) => ({ ...p, supplementsFromCoach }))}
+            />
+          </div>
+          {hasMeals && (
+            <div className="space-y-4 lg:sticky lg:top-8">
+              <MacroSummary totals={totals} mealCount={meals.length} goals={activeDay.goals} />
+              {Math.abs(dayRange.max.calories - dayRange.min.calories) >= 0.5 && (
+                <p className="px-1 text-xs tabular-nums text-muted-foreground">
+                  {extra.rangeTotals(formatKcal(dayRange.min.calories, locale), formatKcal(dayRange.max.calories, locale))}
+                </p>
+              )}
+              <MacroPie totals={totals} />
+            </div>
+          )}
+        </div>
       </div>
 
       {notesOpen && (
@@ -340,20 +719,20 @@ export default function NutritionBuilder({ planId: initialPlanId }: { planId?: s
               value={notesDraft}
               onChange={(e) => setNotesDraft(e.target.value)}
               placeholder={copy.notesPlaceholder}
-              className="mt-4 h-[min(28rem,60vh)] w-full resize-none overflow-y-auto rounded-md border border-border bg-background px-4 py-3 text-base leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+              className="mt-4 h-[min(28rem,60vh)] w-full resize-none overflow-y-auto rounded-md border border-border bg-card px-4 py-3 text-base leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
             />
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={closeNotes}
-                className="rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {copy.notesCancel}
               </button>
               <button
                 type="button"
                 onClick={saveNotes}
-                className="rounded-lg bg-beshaped-dark-green px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-beshaped-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="rounded-lg bg-action px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {copy.notesDone}
               </button>
@@ -437,7 +816,7 @@ function GoalFields({
                     onChange(field.key, raw.trim() === "" || !Number.isFinite(n) || n < 0 ? undefined : n);
                   }}
                   aria-label={field.label}
-                  className="h-9 w-full rounded-md border border-border bg-background pl-2 pr-8 text-sm tabular-nums text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                  className="h-9 w-full rounded-md border border-border bg-card pl-2 pr-8 text-sm tabular-nums text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                 />
                 <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
                   {field.unit}

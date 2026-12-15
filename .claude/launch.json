@@ -1,0 +1,16 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "portal-emulators",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev:emulators",
+        "--",
+        "--webpack"
+      ],
+      "port": 3000
+    }
+  ]
+}

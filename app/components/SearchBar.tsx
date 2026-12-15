@@ -1,39 +1,69 @@
 "use client";
 
-import { Search, SlidersHorizontal } from "lucide-react";
+import { Search } from "lucide-react";
+import { cn } from "@/lib/utils";
 
-interface SearchBarProps {
+export type FilterOption<T extends string> = { value: T; label: string; count: number };
+
+interface SearchBarProps<T extends string> {
   value: string;
   onChange: (value: string) => void;
+  placeholder?: string;
+  /** Quick filters shown as chips beside the search, each with how many items it matches. */
+  filters?: FilterOption<T>[];
+  filter?: T;
+  onFilterChange?: (value: T) => void;
 }
 
-export default function SearchBar({ value, onChange }: SearchBarProps) {
+export default function SearchBar<T extends string>({
+  value,
+  onChange,
+  placeholder = "Search by name or program…",
+  filters,
+  filter,
+  onFilterChange,
+}: SearchBarProps<T>) {
   return (
-    <div className="flex items-center gap-4">
-      {/* Search Input */}
-      <div className="flex-1 relative">
-        <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
+    <div className="flex flex-col gap-3 2xl:flex-row 2xl:items-center">
+      <div className="relative flex-1">
+        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <input
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="Search by name, program, or goal..."
-          className="w-full h-12 pl-12 pr-4 rounded-xl border border-border bg-card text-card-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent transition-all"
+          placeholder={placeholder}
+          aria-label="Search clients"
+          className="h-10 w-full rounded-lg border border-border bg-card pl-9 pr-3 text-sm text-card-foreground placeholder:text-muted-foreground transition-all focus:border-transparent focus:outline-none focus:ring-2 focus:ring-ring"
         />
       </div>
 
-      {/* Sort Dropdown */}
-      {/* <button className="h-12 px-4 rounded-xl border border-border bg-card flex items-center gap-2 text-sm font-medium text-card-foreground hover:bg-accent transition-colors">
-        <span className="text-muted-foreground">Sort:</span>
-        <span>Most Active</span>
-        <ChevronDown className="w-4 h-4 text-muted-foreground" />
-      </button> */}
-
-      {/* Filters Button */}
-      <button className="h-12 px-5 rounded-xl border border-border bg-card flex items-center gap-2 text-sm font-medium text-card-foreground hover:bg-accent transition-colors">
-        <SlidersHorizontal className="w-4 h-4" />
-        Filters
-      </button>
+      {filters && filters.length > 0 && (
+        <div role="radiogroup" aria-label="Filter clients" className="flex flex-wrap gap-1.5">
+          {filters.map((option) => {
+            const active = option.value === filter;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => onFilterChange?.(option.value)}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors",
+                  active
+                    ? "border-action bg-action text-white"
+                    : "border-border bg-card text-card-foreground hover:bg-accent"
+                )}
+              >
+                {option.label}
+                <span className={cn("tabular-nums", active ? "text-white/80" : "text-muted-foreground")}>
+                  {option.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

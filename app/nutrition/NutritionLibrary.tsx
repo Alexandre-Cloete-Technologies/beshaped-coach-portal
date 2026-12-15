@@ -3,87 +3,121 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Copy, Pencil, Plus, Search, Trash2, UtensilsCrossed } from "lucide-react";
+import { Copy, Pencil, Search, Trash2, UserPlus, UtensilsCrossed } from "lucide-react";
+import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
-import Breadcrumbs from "../components/Breadcrumbs";
+import PageHeader from "../components/PageHeader";
+import { buttonVariants } from "@/components/ui/button";
 import NutritionTabs from "./components/NutritionTabs";
 import RowMenu from "./components/RowMenu";
 import Toast, { useToast } from "./components/Toast";
-import { MACRO_META, formatGrams, formatKcal, macrosForMeal, sumMacros } from "./lib/foods";
-import { StoredPlan, deletePlan, duplicatePlan, formatUpdated, listPlans, restorePlan } from "./lib/planStore";
+import NutritionDataGate from "./components/NutritionDataGate";
+import AssignPlanDialog from "./components/AssignPlanDialog";
+import BrowserImportBanner from "./components/BrowserImportBanner";
+import { MACRO_META, formatGrams, formatKcal, macrosForMeal, planDays, sumMacros } from "./lib/foods";
+import { foodStore, useFoods } from "./lib/foodItems";
+import { canEditLibraryDoc } from "./lib/liveCollection";
+import { StoredPlan, deletePlan, duplicatePlan, formatUpdated, planStore, restorePlan, usePlans } from "./lib/planStore";
 
 const primaryButtonClass =
-  "inline-flex shrink-0 items-center gap-2 rounded-lg bg-beshaped-dark-green px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-beshaped-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
+  "inline-flex shrink-0 items-center gap-2 rounded-lg bg-action px-4 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
 
-/** Client-only (reads localStorage on first render); load via next/dynamic with ssr: false. */
+/** The plan templates. Loaded from Firestore (foods too, for the totals); load via next/dynamic with ssr: false. */
 export default function NutritionLibrary() {
+  const plans = usePlans();
+  const foods = useFoods();
+  return (
+    <NutritionDataGate
+      snapshots={[plans, foods]}
+      onRetry={() => {
+        void planStore.ready();
+        void foodStore.ready();
+      }}
+    >
+      <NutritionLibraryContent plans={plans.items} />
+    </NutritionDataGate>
+  );
+}
+
+function NutritionLibraryContent({ plans }: { plans: StoredPlan[] }) {
   const router = useRouter();
   const { locale } = useLocale();
-  const copy = useMessages().nutrition;
-  const [plans, setPlans] = useState<StoredPlan[]>(listPlans);
+  const t = useMessages();
+  const copy = t.nutrition;
+  const data = t.nutritionData;
+  const author = useSignedInCoach();
   const [query, setQuery] = useState("");
+  const [assigning, setAssigning] = useState<StoredPlan | null>(null);
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return plans
       .filter((p) => !q || p.name.toLowerCase().includes(q))
-      .map((p) => ({ plan: p, totals: sumMacros(p.meals.map(macrosForMeal)) }));
+      .map((p) => {
+        // Totals of the first day type (macros column), and each day type's calories for the range.
+        const dayKcal = planDays(p).map((d) => sumMacros(d.meals.map(macrosForMeal)).calories);
+        return { plan: p, totals: sumMacros(p.meals.map(macrosForMeal)), dayKcal, dayCount: dayKcal.length };
+      });
   }, [plans, query]);
 
-  const refresh = () => setPlans(listPlans());
-
-  const handleDelete = (plan: StoredPlan) => {
-    deletePlan(plan.id);
-    refresh();
+  const handleDelete = async (plan: StoredPlan) => {
+    try {
+      await deletePlan(plan.id);
+    } catch (error) {
+      console.error("Error deleting nutrition plan:", error);
+      showToast({ message: data.deleteFailed });
+      return;
+    }
     showToast({
       message: copy.deletedNamed(plan.name),
       action: {
         label: copy.undo,
-        onClick: () => {
-          restorePlan(plan);
-          refresh();
-        },
+        onClick: () =>
+          void restorePlan(plan).catch((error) => {
+            console.error("Error restoring nutrition plan:", error);
+            showToast({ message: data.restoreFailed });
+          }),
       },
     });
   };
 
-  const handleDuplicate = (plan: StoredPlan) => {
-    const duplicated = duplicatePlan(plan.id, copy.copySuffix);
-    refresh();
-    if (duplicated) showToast({ message: copy.createdNamed(duplicated.name) });
+  const handleDuplicate = async (plan: StoredPlan) => {
+    try {
+      await duplicatePlan(plan, copy.copySuffix, author);
+      showToast({ message: copy.createdNamed(`${plan.name} (${copy.copySuffix})`) });
+    } catch (error) {
+      console.error("Error duplicating nutrition plan:", error);
+      showToast({ message: copy.saveFailed });
+    }
   };
 
   return (
     <>
-      <div className="mx-auto max-w-6xl p-8">
-        <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-          <div>
-            <Breadcrumbs items={[{ label: copy.title }]} />
-            <h1 className="text-3xl font-bold tracking-tight text-foreground">{copy.plansTitle}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {plans.length === 0 ? copy.emptyLibraryHint : copy.planSummary(plans.length)}
-            </p>
-          </div>
-          {plans.length > 0 && (
-            <Link href="/nutrition/builder" className={`${primaryButtonClass} self-start md:self-auto`}>
-              <Plus className="h-4 w-4" />
-              {copy.newPlan}
-            </Link>
-          )}
-        </div>
+      <div className="p-4 sm:p-6 lg:p-8">
+        <PageHeader
+          title={copy.title}
+          description={plans.length === 0 ? copy.emptyLibraryHint : copy.planSummary(plans.length)}
+          actions={
+            plans.length > 0 && (
+              <Link href="/nutrition/builder" className={buttonVariants()}>
+                {copy.newPlan}
+              </Link>
+            )
+          }
+        />
 
         <NutritionTabs />
+        <BrowserImportBanner />
 
         {plans.length === 0 ? (
-          <div className="flex flex-col items-center rounded-xl border border-dashed border-border bg-card px-6 py-16 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-beshaped-green/10 text-beshaped-dark-green">
+          <div className="flex flex-col items-center px-6 py-16 text-center">
+            <div className="flex h-12 w-12 items-center justify-center text-action">
               <UtensilsCrossed className="h-6 w-6" />
             </div>
             <h2 className="mt-4 text-lg font-semibold text-card-foreground">{copy.noneYet}</h2>
             <p className="mt-1 max-w-sm text-sm text-muted-foreground">{copy.noneYetHint}</p>
             <Link href="/nutrition/builder" className={`${primaryButtonClass} mt-6`}>
-              <Plus className="h-4 w-4" />
               {copy.createFirst}
             </Link>
           </div>
@@ -97,7 +131,7 @@ export default function NutritionLibrary() {
                 onChange={(e) => setQuery(e.target.value)}
                 aria-label={copy.searchPlans}
                 placeholder={copy.searchPlans}
-                className="h-10 w-full rounded-lg border border-border bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                className="h-10 w-full rounded-lg border border-border bg-card pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
               />
             </div>
 
@@ -128,7 +162,7 @@ export default function NutritionLibrary() {
                       </td>
                     </tr>
                   ) : (
-                    rows.map(({ plan, totals }) => (
+                    rows.map(({ plan, totals, dayKcal, dayCount }) => (
                       <tr
                         key={plan.id}
                         onClick={() => router.push(`/nutrition/${plan.id}`)}
@@ -142,10 +176,19 @@ export default function NutritionLibrary() {
                           >
                             {plan.name}
                           </Link>
+                          {dayCount > 1 && (
+                            <p className="text-xs text-muted-foreground">{t.nutritionExtra.dayTypesCount(dayCount)}</p>
+                          )}
+                          {plan.createdBy !== author.uid && (
+                            <p className="text-xs text-muted-foreground">{data.byAnotherCoach}</p>
+                          )}
                         </td>
                         <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">{plan.meals.length}</td>
                         <td className="px-3 py-3 text-right tabular-nums font-medium text-card-foreground">
-                          {formatKcal(totals.calories, locale)} {copy.kcal}
+                          {dayCount > 1 && Math.round(Math.max(...dayKcal)) !== Math.round(Math.min(...dayKcal))
+                            ? `${formatKcal(Math.min(...dayKcal), locale)}–${formatKcal(Math.max(...dayKcal), locale)}`
+                            : formatKcal(totals.calories, locale)}{" "}
+                          {copy.kcal}
                         </td>
                         <td className="hidden px-3 py-3 md:table-cell">
                           <div className="flex items-center gap-3 text-xs tabular-nums text-muted-foreground">
@@ -173,21 +216,30 @@ export default function NutritionLibrary() {
                             label={copy.actionsFor(plan.name)}
                             items={[
                               {
-                                label: copy.edit,
+                                label: canEditLibraryDoc(plan.createdBy, author) ? copy.edit : data.open,
                                 icon: <Pencil className="h-4 w-4" />,
                                 onSelect: () => router.push(`/nutrition/${plan.id}`),
                               },
                               {
-                                label: copy.duplicate,
-                                icon: <Copy className="h-4 w-4" />,
-                                onSelect: () => handleDuplicate(plan),
+                                label: data.assignToClient,
+                                icon: <UserPlus className="h-4 w-4" />,
+                                onSelect: () => setAssigning(plan),
                               },
                               {
-                                label: copy.delete,
-                                icon: <Trash2 className="h-4 w-4" />,
-                                destructive: true,
-                                onSelect: () => handleDelete(plan),
+                                label: copy.duplicate,
+                                icon: <Copy className="h-4 w-4" />,
+                                onSelect: () => void handleDuplicate(plan),
                               },
+                              ...(canEditLibraryDoc(plan.createdBy, author)
+                                ? [
+                                    {
+                                      label: copy.delete,
+                                      icon: <Trash2 className="h-4 w-4" />,
+                                      destructive: true,
+                                      onSelect: () => void handleDelete(plan),
+                                    },
+                                  ]
+                                : []),
                             ]}
                           />
                         </td>
@@ -201,6 +253,16 @@ export default function NutritionLibrary() {
         )}
       </div>
 
+      {assigning && (
+        <AssignPlanDialog
+          mode={{ kind: "pickClient", plan: assigning }}
+          onClose={() => setAssigning(null)}
+          onAssigned={(clientName) => {
+            setAssigning(null);
+            showToast({ message: data.assignedTo(assigning.name, clientName) });
+          }}
+        />
+      )}
       <Toast toast={toast} onDismiss={dismissToast} />
     </>
   );

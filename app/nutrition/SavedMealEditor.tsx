@@ -2,38 +2,65 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Check, Loader2 } from "lucide-react";
+import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
 import Breadcrumbs from "../components/Breadcrumbs";
 import NutritionTabs from "./components/NutritionTabs";
 import MealCard from "./components/MealCard";
 import MacroPie from "./components/MacroPie";
 import Toast, { useToast } from "./components/Toast";
+import NutritionDataGate from "./components/NutritionDataGate";
 import { MACRO_META, Meal, formatGrams, formatKcal, macrosForMeal, newId } from "./lib/foods";
-import { MEAL_CATEGORIES, MealCategory, getSavedMeal, saveSavedMeal } from "./lib/savedMeals";
+import { foodStore, useFoods } from "./lib/foodItems";
+import { canEditLibraryDoc } from "./lib/liveCollection";
+import { MEAL_CATEGORIES, MealCategory, copyOfMeal, getSavedMeal, mealStore, saveSavedMeal, useSavedMeals } from "./lib/savedMeals";
 import { useSaveShortcut, useUnsavedChangesWarning } from "./lib/useEditorGuards";
+import { useAssignErrorMessage } from "./lib/useAssignErrorMessage";
 
 type EditableMeal = Meal & { category?: MealCategory };
 
-const snapshotOf = (m: EditableMeal) => JSON.stringify({ name: m.name, items: m.items, category: m.category ?? null });
+const snapshotOf = (m: EditableMeal) =>
+  JSON.stringify({ name: m.name, items: m.items, category: m.category ?? null, timing: m.timing ?? "", note: m.note ?? "" });
 
 interface InitialState {
   meal: EditableMeal;
   snapshot: string;
   notFound: boolean;
+  /** Who wrote the stored meal (null for a new one). */
+  createdBy: string | null;
 }
 
 function loadInitial(mealId?: string): InitialState {
   const empty: EditableMeal = { id: newId(), name: "", items: [] };
-  if (!mealId) return { meal: empty, snapshot: snapshotOf(empty), notFound: false };
+  if (!mealId) return { meal: empty, snapshot: snapshotOf(empty), notFound: false, createdBy: null };
   const stored = getSavedMeal(mealId);
-  if (!stored) return { meal: empty, snapshot: snapshotOf(empty), notFound: true };
-  const meal = { id: stored.id, name: stored.name, items: stored.items, category: stored.category };
-  return { meal, snapshot: snapshotOf(meal), notFound: false };
+  if (!stored) return { meal: empty, snapshot: snapshotOf(empty), notFound: true, createdBy: null };
+  const meal = { id: stored.id, name: stored.name, items: stored.items, category: stored.category, timing: stored.timing, note: stored.note };
+  return { meal, snapshot: snapshotOf(meal), notFound: false, createdBy: stored.createdBy };
 }
 
-/** Client-only (reads localStorage on first render); load via next/dynamic with ssr: false. */
+/** The meal editor; waits for the meal library and foods to load from Firestore. Load via next/dynamic with ssr: false. */
 export default function SavedMealEditor({ mealId }: { mealId?: string }) {
+  const meals = useSavedMeals();
+  const foods = useFoods();
+  return (
+    <NutritionDataGate
+      snapshots={[meals, foods]}
+      onRetry={() => {
+        void mealStore.ready();
+        void foodStore.ready();
+      }}
+    >
+      <SavedMealEditorContent key={mealId ?? "new"} mealId={mealId} />
+    </NutritionDataGate>
+  );
+}
+
+function SavedMealEditorContent({ mealId }: { mealId?: string }) {
+  const router = useRouter();
+  const author = useSignedInCoach();
   const [initial] = useState(() => loadInitial(mealId));
   const [isNew, setIsNew] = useState(!mealId);
   const [meal, setMeal] = useState<EditableMeal>(initial.meal);
@@ -41,38 +68,49 @@ export default function SavedMealEditor({ mealId }: { mealId?: string }) {
   const [saving, setSaving] = useState(false);
   const { locale } = useLocale();
   const copy = useMessages().nutrition;
+  const data = useMessages().nutritionData;
+  const errorMessage = useAssignErrorMessage();
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
 
+  // Another coach's meal opens read-and-copy: saving makes the caller's own copy, the original stays as it is.
+  const ownsMeal = isNew || canEditLibraryDoc(initial.createdBy, author);
   const isDirty = snapshotOf(meal) !== savedSnapshot;
   const totals = macrosForMeal(meal);
 
-  const save = () => {
-    if (saving || !isDirty) return;
+  const save = async () => {
+    if (saving || (ownsMeal && !isDirty)) return;
     setSaving(true);
     try {
-      const saved = saveSavedMeal(meal, copy.untitledMeal);
-      const next = { id: saved.id, name: saved.name, items: saved.items, category: saved.category };
+      if (!ownsMeal) {
+        const newMealId = await saveSavedMeal({ ...copyOfMeal(meal), category: meal.category }, copy.untitledMeal, author);
+        setSavedSnapshot(snapshotOf(meal));
+        router.replace(`/nutrition/meals/${newMealId}`);
+        showToast({ message: data.copySaved });
+        return;
+      }
+      const savedId = await saveSavedMeal(meal, copy.untitledMeal, author);
+      const next = { ...meal, name: meal.name.trim() || copy.untitledMeal };
       setMeal(next);
       setSavedSnapshot(snapshotOf(next));
       if (isNew) {
         setIsNew(false);
-        window.history.replaceState(null, "", `/nutrition/meals/${saved.id}`);
+        window.history.replaceState(null, "", `/nutrition/meals/${savedId}`);
       }
       showToast({ message: isNew ? copy.mealCreated : copy.changesSaved });
     } catch (error) {
       console.error("Error saving meal:", error);
-      showToast({ message: copy.mealSaveFailed });
+      showToast({ message: errorMessage(error, copy.mealSaveFailed) });
     } finally {
       setSaving(false);
     }
   };
 
-  useSaveShortcut(save);
+  useSaveShortcut(() => void save());
   useUnsavedChangesWarning(isDirty, copy.leaveWarning);
 
   if (initial.notFound) {
     return (
-      <div className="mx-auto max-w-6xl p-8">
+      <div className="w-full p-8">
         <Breadcrumbs
           items={[
             { label: copy.title, href: "/nutrition" },
@@ -85,7 +123,7 @@ export default function SavedMealEditor({ mealId }: { mealId?: string }) {
           <p className="mt-1 text-sm text-muted-foreground">{copy.mealMissingHint}</p>
           <Link
             href="/nutrition/meals"
-            className="mt-6 inline-flex items-center rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+            className="mt-6 inline-flex items-center rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
           >
             {copy.backToMeals}
           </Link>
@@ -95,11 +133,19 @@ export default function SavedMealEditor({ mealId }: { mealId?: string }) {
   }
 
   const title = meal.name.trim() || (isNew ? copy.newMeal : copy.untitledMeal);
-  const status = saving ? copy.saving : isDirty ? copy.unsaved : isNew ? copy.notSavedYet : copy.allSaved;
+  const status = saving
+    ? copy.saving
+    : !ownsMeal
+      ? data.othersMealStatus
+      : isDirty
+        ? copy.unsaved
+        : isNew
+          ? copy.notSavedYet
+          : copy.allSaved;
 
   return (
     <>
-      <div className="mx-auto max-w-6xl p-8">
+      <div className="w-full p-8">
         <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div className="min-w-0 flex-1">
             <Breadcrumbs
@@ -109,7 +155,7 @@ export default function SavedMealEditor({ mealId }: { mealId?: string }) {
                 { label: title },
               ]}
             />
-            <h1 className="truncate text-3xl font-bold tracking-tight text-foreground">{title}</h1>
+            <h1 className="truncate text-3xl font-semibold tracking-tight text-foreground">{title}</h1>
             <p className="mt-1 max-w-xl text-sm text-muted-foreground">{copy.mealEditorHint}</p>
             <label className="mt-4 block w-48">
               <span className="text-xs font-medium text-muted-foreground">{copy.category}</span>
@@ -118,7 +164,7 @@ export default function SavedMealEditor({ mealId }: { mealId?: string }) {
                 onChange={(e) =>
                   setMeal((m) => ({ ...m, category: (e.target.value || undefined) as MealCategory | undefined }))
                 }
-                className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                className="mt-1 h-9 w-full rounded-md border border-border bg-card px-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
               >
                 <option value="">{copy.noCategory}</option>
                 {MEAL_CATEGORIES.map((c) => (
@@ -133,22 +179,22 @@ export default function SavedMealEditor({ mealId }: { mealId?: string }) {
               className={`flex items-center gap-1.5 text-sm ${isDirty ? "text-foreground" : "text-muted-foreground"}`}
               aria-live="polite"
             >
-              {isDirty ? (
+              {isDirty && ownsMeal ? (
                 <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden />
-              ) : !isNew && !saving ? (
+              ) : !isNew && !saving && ownsMeal ? (
                 <Check className="h-4 w-4" aria-hidden />
               ) : null}
               {status}
             </span>
             <button
               type="button"
-              onClick={save}
-              disabled={!isDirty || saving}
+              onClick={() => void save()}
+              disabled={(ownsMeal && !isDirty) || saving}
               title={copy.saveShortcut}
-              className="inline-flex items-center gap-2 rounded-lg bg-beshaped-dark-green px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-beshaped-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-beshaped-dark-green"
+              className="inline-flex items-center gap-2 rounded-lg bg-action px-4 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-action-hover"
             >
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-              {isNew ? copy.createMeal : copy.saveChanges}
+              {!ownsMeal ? data.saveAsMyCopy : isNew ? copy.createMeal : copy.saveChanges}
             </button>
           </div>
         </div>

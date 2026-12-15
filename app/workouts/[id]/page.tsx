@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { doc, getDoc } from "firebase/firestore";
-import Breadcrumbs from "../../components/Breadcrumbs";
-import Navbar from "../../components/Navbar";
+import { buttonVariants } from "@/components/ui/button";
+import { WorkoutBuilderMessage, WorkoutBuilderSkeleton } from "../components/BuilderSkeletons";
 import CreateWorkoutPage from "../components/CreateWorkoutPage";
 import { db } from "@/lib/firebase";
+import { workoutOwnerUid } from "../lib/ownership";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 
 interface WorkoutExerciseRow {
   exerciseId: string;
@@ -18,6 +20,7 @@ interface WorkoutExerciseRow {
 
 interface WorkoutDetail {
   id: string;
+  ownerUid: string | null;
   name: string;
   description: string;
   exercises: WorkoutExerciseRow[];
@@ -53,8 +56,10 @@ function parseWorkoutDoc(id: string, data: Record<string, unknown>): WorkoutDeta
 
   return {
     id,
+    ownerUid: workoutOwnerUid(data.createdBy),
     name:
-      typeof data.name === "string" && data.name.trim() ? data.name.trim() : "Untitled workout",
+      // Empty stays empty: the builder shows "Untitled workout" (translated) as the placeholder.
+      typeof data.name === "string" ? data.name.trim() : "",
     description: typeof data.description === "string" ? data.description : "",
     exercises: rows,
   };
@@ -63,24 +68,24 @@ function parseWorkoutDoc(id: string, data: Record<string, unknown>): WorkoutDeta
 export default function WorkoutDetailPage() {
   const params = useParams();
   const id = typeof params.id === "string" ? params.id : "";
+  // A new id remounts the content, so it starts from "loading" instead of showing the previous workout.
+  return <WorkoutDetail key={id} id={id} />;
+}
 
-  const [loading, setLoading] = useState(true);
-  const [notFound, setNotFound] = useState(false);
+function WorkoutDetail({ id }: { id: string }) {
+  const [loading, setLoading] = useState(Boolean(id));
+  const [notFound, setNotFound] = useState(!id);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [workout, setWorkout] = useState<WorkoutDetail | null>(null);
+  const copy = useMessages().workouts;
 
   useEffect(() => {
-    if (!id) {
-      setLoading(false);
-      setNotFound(true);
-      return;
-    }
+    if (!id) return;
 
     let cancelled = false;
 
     const load = async () => {
       try {
-        setLoading(true);
-        setNotFound(false);
         const snap = await getDoc(doc(db, "workouts", id));
         if (cancelled) return;
         if (!snap.exists()) {
@@ -93,7 +98,7 @@ export default function WorkoutDetailPage() {
         console.error("Error loading workout:", e);
         if (!cancelled) {
           setWorkout(null);
-          setNotFound(true);
+          setLoadFailed(true);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -106,49 +111,26 @@ export default function WorkoutDetailPage() {
     };
   }, [id]);
 
-  if (loading && !workout) {
-    return (
-      <div className="flex min-h-screen flex-col bg-background">
-        <Navbar />
-        <main className="min-h-0 w-full flex-1 p-2">
-          <div className="p-6 lg:p-2 w-full max-w-none">
-            <Breadcrumbs
-              items={[
-                { label: "Workouts", href: "/workouts" },
-                { label: "Loading…" },
-              ]}
-            />
-            <div className="text-muted-foreground text-sm py-8">Loading workout…</div>
-          </div>
-        </main>
-      </div>
-    );
-  }
+  if (loading && !workout) return <WorkoutBuilderSkeleton />;
 
-  if (notFound || !workout) {
+  if (notFound || loadFailed || !workout) {
     return (
-      <div className="flex min-h-screen flex-col bg-background">
-        <Navbar />
-        <main className="min-h-0 w-full flex-1 p-2">
-          <div className="p-6 lg:p-2 w-full max-w-none">
-            <Breadcrumbs
-              items={[
-                { label: "Workouts", href: "/workouts" },
-                { label: "Not found" },
-              ]}
-            />
-            <div className="rounded-xl border border-border bg-card p-8 text-center">
-              <p className="text-muted-foreground mb-4">This workout could not be found.</p>
-              <Link
-                href="/workouts"
-                className="text-primary font-medium hover:underline"
-              >
-                Back to workouts
-              </Link>
-            </div>
-          </div>
-        </main>
-      </div>
+      <WorkoutBuilderMessage
+        breadcrumb={loadFailed ? copy.loadFailedCrumb : copy.notFoundCrumb}
+        title={loadFailed ? copy.loadFailedWorkoutTitle : copy.notFoundTitle}
+        actions={
+          <Link href="/workouts" className={buttonVariants({ variant: "outline" })}>
+            {copy.backToWorkouts}
+          </Link>
+        }
+      >
+        <p className="text-sm font-medium text-card-foreground">
+          {loadFailed ? copy.loadFailedWorkoutText : copy.notFoundText}
+        </p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {loadFailed ? copy.loadFailedHint : copy.notFoundHint}
+        </p>
+      </WorkoutBuilderMessage>
     );
   }
 
@@ -156,18 +138,14 @@ export default function WorkoutDetailPage() {
     <CreateWorkoutPage
       existingWorkoutId={workout.id}
       initialWorkoutName={workout.name}
+      initialDescription={workout.description}
+      ownerUid={workout.ownerUid}
       initialExerciseRefs={workout.exercises.map((r) => ({
         exerciseId: r.exerciseId,
+        exerciseName: r.exerciseName,
         targetSets: r.targetSets,
         targetReps: r.targetReps,
       }))}
-      heading={workout.name}
-      submitLabel="Save changes"
-      breadcrumbs={[
-        { label: "Workouts", href: "/workouts" },
-        { label: workout.name },
-      ]}
-      redirectTo={`/workouts/${workout.id}`}
     />
   );
 }

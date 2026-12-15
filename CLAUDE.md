@@ -22,6 +22,8 @@ any Firestore/Storage work.
 - `app/page.tsx`: dashboard · `app/clients/` list + `[id]/` (programs, workout history, nutrition, progress)
 - `app/programs/`: list, `builder/`, `[id]/`; editor logic in `programs/lib/useProgramEditor.ts` (form shape +
   `toFirestorePayload`) and `programs/lib/workoutLogSync.ts` (rewrites clients' open workoutLogs when a program changes)
+- `app/nutrition/`: plan templates (`NutritionBuilder`, also edits a client's copy at `client-plans/[id]`), meals,
+  foods; data in `nutrition/lib/` (`foodItems`, `savedMeals`, `planStore`, `clientPlans`, live stores in `liveCollection`)
 - `app/workouts/`, `app/exercises/`: saved-workout and exercise libraries · `app/assessment/`: check-in form (WIP)
 - `app/components/`: shared modals and cards (`AddClientModal`, `AssignProgramModal`, `AnatomyGifPicker`, …)
 - `lib/firebase/`: `config`, `auth`, generic `firestore` CRUD, `storage` upload helpers · `lib/workoutLogSeed.ts`
@@ -54,6 +56,13 @@ any Firestore/Storage work.
   (`setClientArchived`, coach for own clients or admin) disables their Auth account and sets `users.archived`;
   Delete permanently (`deleteClient`, admin only, type-the-name confirm) erases the account, every doc with their
   `userId` and their Storage files. `fetchScopedClients` leaves archived clients out unless `includeArchived`.
+- Nutrition (beshaped-backend rules + `docs/access-map.md`): `foodItems` (system foods from backend `seed:foods` or the
+  admin-only "Load food list" button, `nutrition/lib/systemFoods.json` = a copy of the backend list; plus
+  coach foods; archived, never deleted), `savedMeals`, `nutritionPlans` are shared staff libraries, editable by the
+  author or an admin (`createdBy` uid + `createdByRole`). Assigning (`clientPlans.assignPlan`) writes the client's
+  own copy to `userNutritionPlans` (names and macros resolved, no coach `notes`) and archives their active one in the
+  same batch. Entry/option ids are the item/alternative ids and must stay stable: the app's ticks
+  (`nutritionDayLogs.eaten`) point at them. Optional fields are omitted, not null.
 - `createdBy` on programs/exercises is a literal (`"coach"` / `"admin"`), not a uid. On `workouts` it is the
   signed-in coach's uid, with `createdByRole` from the claim.
 

@@ -1,599 +1,412 @@
 "use client";
 
-import { ArrowRight, Award, Plus, X } from "lucide-react";
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
+import { Camera, Dumbbell, Loader2, Scale, X } from "lucide-react";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
+import { cn } from "@/lib/utils";
+import Panel, { EmptyState, Stat } from "./components/Panel";
+import LineChart from "./components/LineChart";
 import {
-  collection,
-  query,
-  where,
-  getDocs,
-  Timestamp,
-  type QueryDocumentSnapshot,
-} from "firebase/firestore";
-import { db } from "@/lib/firebase";
+  isSameDay,
+  sessionMetrics,
+  useProgressPhotos,
+  type ClientWorkoutLog,
+  type LoadState,
+  type LoggedSet,
+  type SessionMetrics,
+  type StrengthMetric,
+  type WeightEntry,
+} from "./lib/clientLogs";
+import { signedWeight, useClientFormats } from "./lib/formats";
 
-interface ProgressProps {
-  clientId: string;
-}
+type Logs = LoadState<ClientWorkoutLog[]> & { reload: () => void };
+type Weights = LoadState<WeightEntry[]> & { reload: () => void };
+type Range = "30" | "90" | "all";
 
-interface BodyWeightLog {
-  id: string;
-  weight: number;
-  weightUnit?: string;
-  photoTakenDate?: unknown;
-  photos?: { url: string }[];
-}
-
-/** Normalize Firestore Timestamp / date-like field to a `Date` */
-function toDateValue(value: unknown): Date {
-  if (value == null) return new Date(0);
-  if (value instanceof Date) return value;
-  if (value instanceof Timestamp) return value.toDate();
-  if (typeof value === "string" || typeof value === "number") {
-    return new Date(value);
-  }
-  if (
-    typeof value === "object" &&
-    "toDate" in value &&
-    typeof (value as { toDate: () => Date }).toDate === "function"
-  ) {
-    return (value as { toDate: () => Date }).toDate();
-  }
-  return new Date(0);
-}
-
-function mapDocToBodyWeightLog(d: QueryDocumentSnapshot): BodyWeightLog {
-  const data = d.data() as Record<string, unknown>;
-  return {
-    id: d.id,
-    weight: typeof data.weight === "number" ? data.weight : Number(data.weight) || 0,
-    weightUnit: typeof data.weightUnit === "string" ? data.weightUnit : undefined,
-    photoTakenDate: data.photoTakenDate,
-    photos: data.photos as BodyWeightLog["photos"],
-  };
-}
-
-export default function Progress({ clientId }: ProgressProps) {
-  const [selectedLift, setSelectedLift] = useState("Back Squat");
-  const [weightLogs, setWeightLogs] = useState<BodyWeightLog[]>([]);
-  const [selectedImage, setSelectedImage] = useState<string | null>(null);
-
-  useEffect(() => {
-    const fetchWeightLogs = async () => {
-        if (!clientId) return;
-        try {
-            // Using logic from page.tsx: fetch all and sort client-side to avoid index issues
-            const logsRef = collection(db, "bodyWeightLogs");
-            const q = query(logsRef, where("userId", "==", clientId));
-            const snapshot = await getDocs(q);
-            
-            const logs: BodyWeightLog[] = snapshot.docs.map((docSnap) =>
-              mapDocToBodyWeightLog(docSnap)
-            );
-            
-            // Sort by date ascending
-            logs.sort((a, b) => {
-                const dateA = toDateValue(a.photoTakenDate);
-                const dateB = toDateValue(b.photoTakenDate);
-                return dateA.getTime() - dateB.getTime();
-            });
-            
-            setWeightLogs(logs);
-        } catch (err) {
-            console.error("Error fetching weight logs:", err);
-        }
-    };
-    fetchWeightLogs();
-  }, [clientId]);
-
-  const { currentWeight, weightChange, weightUnit, weightParams } = useMemo(() => {
-      if (weightLogs.length === 0) return { currentWeight: null, weightChange: null, weightUnit: "kg", weightParams: null };
-
-      const currentLog = weightLogs[weightLogs.length - 1];
-      const current = currentLog.weight;
-      const unit = currentLog.weightUnit || "kg"; // Default to kg if missing.
-      // Actually, let's just use what's in the db.
-      
-      // Compare with oldest log in the set
-      const initial = weightLogs[0].weight;
-      const change = current - initial;
-
-      // Prepare Chart Data
-      // We want to map the logs to SVG coordinates (600x100)
-      // X axis: Time
-      // Y axis: Weight
-      
-      const weights = weightLogs.map(l => l.weight);
-      const minWeight = Math.min(...weights) - 2; // Buffer
-      const maxWeight = Math.max(...weights) + 2; // Buffer
-      const weightRange = maxWeight - minWeight || 1; // Avoid division by zero
-
-      const startTime = toDateValue(weightLogs[0].photoTakenDate).getTime();
-      const endTime = toDateValue(weightLogs[weightLogs.length - 1].photoTakenDate).getTime();
-      const timeRange = endTime - startTime || 1;
-
-      const points = weightLogs.map((log) => {
-          const time = toDateValue(log.photoTakenDate).getTime();
-          
-          // X coordinate (0 to 600)
-          const x = ((time - startTime) / timeRange) * 600;
-          
-          // Y coordinate (0 to 100), Note: SVG Y is inverted (0 is top)
-          // Value normalized 0-1: (val - min) / range
-          // SVG Y: 100 - (normalized * 100)
-          const y = 100 - (((log.weight - minWeight) / weightRange) * 100);
-          
-          const d = toDateValue(log.photoTakenDate);
-          return { x, y, val: log.weight, date: d.toLocaleDateString(), unit: log.weightUnit || unit };
-      });
-
-      // Generate Line Path
-      const linePath = points.length > 1 
-        ? `M${points[0].x},${points[0].y} ` + points.slice(1).map(p => `L${p.x},${p.y}`).join(" ")
-        : points.length === 1 ? `M0,${points[0].y} L600,${points[0].y}` : "";
-
-      // Area Path is essentially line path
-       const areaPath = linePath;
-      
-      // Generate Labels (approximate distribution)
-      // Pick ~5 labels evenly distributed
-      const labels = [];
-      if (weightLogs.length > 0) {
-        // Just take simple approach: Start, 25%, 50%, 75%, End
-        const steps = 5;
-        for (let i = 0; i < steps; i++) {
-             const t = startTime + (timeRange * (i / (steps - 1)));
-             labels.push(new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric'}));
-        }
-      }
-
-      return {
-          currentWeight: current,
-          weightChange: change,
-          weightUnit: unit,
-          weightParams: {
-              min: minWeight,
-              max: maxWeight,
-              points,
-              linePath,
-              areaPath,
-              labels
-          }
-      };
-
-  }, [weightLogs]);
-
-  const latestPhotoLog = useMemo(() => {
-    if (!weightLogs.length) return null;
-    const logsWithPhotos = weightLogs.filter(l => l.photos && l.photos.length > 0);
-    return logsWithPhotos.length > 0 ? logsWithPhotos[logsWithPhotos.length - 1] : null;
-  }, [weightLogs]);
-
-  
+function Loading({ label }: { label: string }) {
   return (
-    <>
-      <div className="w-full min-w-0 flex flex-col gap-6">
-                  {/* Progress Photos */}
-          <div className="bg-card rounded-xl p-6 border border-border">
-            <div className="flex items-center justify-between mb-6">
-              <h3 className="text-card-foreground text-lg font-bold">Progress Photos</h3>
-              <button className="text-primary text-sm font-semibold hover:underline flex items-center gap-1">
-                <span>View All</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+    <p className="flex items-center gap-2 py-8 text-sm text-muted-foreground" role="status">
+      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+      {label}
+    </p>
+  );
+}
 
-              {/* Left Column: Large Latest Photo */}
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-card-foreground">Latest Photo</span>
-                  {latestPhotoLog && (
-                    <span className="text-xs text-muted-foreground bg-muted px-2 py-1 rounded">
-                      {toDateValue(latestPhotoLog.photoTakenDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                    </span>
-                  )}
-                </div>
-                
-                {latestPhotoLog && latestPhotoLog.photos?.[0] ? (
-                  <div 
-                    className="aspect-[3/4] bg-muted rounded-lg border-2 border-border flex flex-col items-center justify-center relative overflow-hidden group cursor-pointer bg-cover bg-center hover:border-primary transition-colors"
-                    style={{ backgroundImage: `url(${latestPhotoLog.photos![0].url})` }}
-                    onClick={() => setSelectedImage(latestPhotoLog.photos![0].url)}
-                  >
-                    <div className="absolute inset-0 bg-black/20 group-hover:bg-black/30 transition-colors" />
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <span className="text-white text-xl font-bold drop-shadow-md">
-                        {toDateValue(latestPhotoLog.photoTakenDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="aspect-[3/4] bg-muted rounded-lg border-2 border-dashed border-border flex flex-col items-center justify-center relative overflow-hidden">
-                    <span className="text-sm text-muted-foreground font-medium">No Photo Uploaded</span>
-                  </div>
-                )}
-              </div>
+function Retry({ onRetry }: { onRetry: () => void }) {
+  const copy = useMessages().clientDetail;
+  return (
+    <div role="alert" className="flex items-center justify-between py-4 text-sm text-destructive">
+      <span>{copy.loadFailed}</span>
+      <button type="button" onClick={onRetry} className="font-medium text-foreground hover:underline">
+        {copy.retry}
+      </button>
+    </div>
+  );
+}
 
-              {/* Right Column: Grid of Smaller Photos */}
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-card-foreground">Recent Photos</span>
-                  <span className="text-xs text-muted-foreground bg-muted px-2 py-1 rounded">
-                    Last 30 Days
-                  </span>
-                </div>
-                
-                <div className="grid grid-cols-2 gap-3">
-                   {/* Photo 1 */}
-                   <div 
-                     className="aspect-[3/4] bg-muted rounded-lg relative overflow-hidden group cursor-pointer"
-                     onClick={() => setSelectedImage("https://images.unsplash.com/photo-1549476464-37392f717541?auto=format&fit=crop&q=80&w=300&h=400")}
-                   >
-                      <Image
-                        src="https://images.unsplash.com/photo-1549476464-37392f717541?auto=format&fit=crop&q=80&w=300&h=400"
-                        alt="Progress Photo"
-                        fill
-                        className="object-cover"
-                        sizes="(max-width: 768px) 50vw, 150px"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-br from-blue-400/50 to-indigo-500/50 flex items-center justify-center">
-                         <span className="text-white text-xs font-medium drop-shadow-md">Jun 20</span>
-                      </div>
-                      <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors"></div>
-                   </div>
-                   {/* Photo 2 */}
-                   <div 
-                     className="aspect-[3/4] bg-muted rounded-lg relative overflow-hidden group cursor-pointer"
-                     onClick={() => setSelectedImage("https://images.unsplash.com/photo-1550259979-ed79b48d2a30?auto=format&fit=crop&q=80&w=300&h=400")}
-                   >
-                      <Image
-                        src="https://images.unsplash.com/photo-1550259979-ed79b48d2a30?auto=format&fit=crop&q=80&w=300&h=400"
-                        alt="Progress Photo"
-                        fill
-                        className="object-cover"
-                        sizes="(max-width: 768px) 50vw, 150px"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-br from-emerald-400/50 to-teal-500/50 flex items-center justify-center">
-                         <span className="text-white text-xs font-medium drop-shadow-md">Jun 15</span>
-                      </div>
-                      <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors"></div>
-                   </div>
-                   {/* Photo 3 */}
-                   <div 
-                     className="aspect-[3/4] bg-muted rounded-lg relative overflow-hidden group cursor-pointer"
-                     onClick={() => setSelectedImage("https://images.unsplash.com/photo-1517836357463-d25dfeac3438?auto=format&fit=crop&q=80&w=300&h=400")}
-                   >
-                      <Image
-                        src="https://images.unsplash.com/photo-1517836357463-d25dfeac3438?auto=format&fit=crop&q=80&w=300&h=400"
-                        alt="Progress Photo"
-                        fill
-                        className="object-cover"
-                        sizes="(max-width: 768px) 50vw, 150px"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-br from-orange-400/50 to-red-500/50 flex items-center justify-center">
-                         <span className="text-white text-xs font-medium drop-shadow-md">Jun 10</span>
-                      </div>
-                      <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors"></div>
-                   </div>
-                   {/* Photo 4 */}
-                   <div 
-                     className="aspect-[3/4] bg-muted rounded-lg relative overflow-hidden group cursor-pointer"
-                     onClick={() => setSelectedImage("https://images.unsplash.com/photo-1534438327276-14e5300c3a48?auto=format&fit=crop&q=80&w=300&h=400")}
-                   >
-                      <Image
-                        src="https://images.unsplash.com/photo-1534438327276-14e5300c3a48?auto=format&fit=crop&q=80&w=300&h=400"
-                        alt="Progress Photo"
-                        fill
-                        className="object-cover"
-                        sizes="(max-width: 768px) 50vw, 150px"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-br from-purple-400/50 to-pink-500/50 flex items-center justify-center">
-                         <span className="text-white text-xs font-medium drop-shadow-md">Jun 05</span>
-                      </div>
-                       <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors"></div>
-                   </div>
-                </div>
-              </div>
-            </div>
-          </div>
-          {/* Bodyweight History Chart */}
-          <div className="bg-card rounded-xl p-6 border border-border">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-6 gap-4">
-              <div>
-                <h3 className="text-card-foreground text-lg font-bold">Bodyweight History</h3>
-              </div>
-              <div className="flex gap-4">
-                <div className="flex flex-col">
-                  <span className="text-xs text-muted-foreground font-medium uppercase">Current</span>
-                  <span className="text-xl font-bold text-card-foreground">
-                    {currentWeight !== null ? currentWeight : "N/A"} <span className="text-sm font-medium text-muted-foreground">{weightUnit || "kg"}</span>
-                  </span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-xs text-muted-foreground font-medium uppercase">Change</span>
-                  {weightChange !== null ? (
-                      <span className={`text-xl font-bold ${weightChange > 0 ? "text-red-500" : "text-emerald-600"}`}>
-                      {weightChange > 0 ? "+" : ""}{weightChange.toFixed(1)} <span className="text-sm font-medium text-muted-foreground">{weightUnit || "kg"}</span>
-                      </span>
-                  ) : (
-                      <span className="text-xl font-bold text-muted-foreground">-</span>
-                  )}
-                </div>
-              </div>
-            </div>
-  
-            {/* Chart */}
-            <div className="w-full h-64 relative">
-               {weightParams ? (
-                   <>
-                      <div className="absolute left-0 top-0 bottom-8 w-10 flex flex-col justify-between text-xs text-muted-foreground text-right pr-2">
-                      {/* Y-axis labels dynamically generated */}
-                      {Array.from({ length: 5 }).map((_, i) => (
-                          <span key={i}>{(weightParams.max - (i * (weightParams.max - weightParams.min) / 4)).toFixed(0)}</span>
-                      ))}
-                      </div>
-                      <div className="absolute left-12 right-0 top-0 bottom-8">
-                      <div className="w-full h-full flex flex-col justify-between">
-                          {[...Array(5)].map((_, i) => (
-                              <div key={i} className="w-full h-px bg-border"></div>
-                          ))}
-                      </div>
-                      <svg
-                          className="absolute inset-0 w-full h-full"
-                          viewBox="0 0 600 100"
-                          preserveAspectRatio="none"
-                      >
-                          <defs>
-                          <linearGradient id="bodyweight-gradient" x1="0%" y1="0%" x2="0%" y2="100%">
-                              <stop offset="0%" stopColor="rgb(59, 130, 246)" stopOpacity="0.2" />
-                              <stop offset="100%" stopColor="rgb(59, 130, 246)" stopOpacity="0" />
-                          </linearGradient>
-                          </defs>
-                          {/* Area fill */}
-                          <path
-                          d={`${weightParams.areaPath} L600,100 L0,100 Z`}
-                          fill="url(#bodyweight-gradient)"
-                          />
-                          {/* Line */}
-                          <path
-                          d={weightParams.linePath}
-                          fill="none"
-                          stroke="rgb(59, 130, 246)"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth="3"
-                          />
-                          {/* Data points */}
-                          {weightParams.points.map((p, i) => (
-                               <circle key={i} className="fill-card stroke-primary transition-all duration-300 hover:r-6" cx={p.x} cy={p.y} r="4" strokeWidth="2.5">
-                                   <title>{p.date} - {p.val} lbs</title>
-                               </circle>
-                          ))}
-                      </svg>
-                      </div>
-                      <div className="absolute left-12 right-0 bottom-0 flex justify-between text-xs text-muted-foreground px-2">
-                          {weightParams.labels.map((label, i) => (
-                              <span key={i}>{label}</span>
-                          ))}
-                      </div>
-                   </>
-               ) : (
-                   <div className="w-full h-full flex items-center justify-center text-muted-foreground">
-                       No bodyweight data available
-                   </div>
-               )}
-            </div>
-          </div>
-  
-  
-  
-          {/* Key Lifts Performance */}
-          <div className="bg-card rounded-xl p-6 border border-border">
-            <div className="flex flex-col sm:flex-row items-center justify-between mb-6 gap-4">
-              <h3 className="text-card-foreground text-lg font-bold">Key Lifts Performance</h3>
-              <div className="flex items-center gap-2">
-                <select
-                  className="bg-muted border-none text-sm font-medium rounded-lg text-card-foreground py-2 pl-3 pr-8 focus:ring-1 focus:ring-ring cursor-pointer"
-                  value={selectedLift}
-                  onChange={(e) => setSelectedLift(e.target.value)}
-                >
-                  <option>Back Squat</option>
-                  <option>Bench Press</option>
-                  <option>Deadlift</option>
-                  <option>Overhead Press</option>
-                </select>
-              </div>
-            </div>
-  
-            {/* Chart */}
-            <div className="w-full h-56 relative">
-              <div className="absolute left-0 top-0 bottom-8 w-10 flex flex-col justify-between text-xs text-muted-foreground text-right pr-2">
-                <span>225</span>
-                <span>200</span>
-                <span>175</span>
-                <span>150</span>
-                <span>125</span>
-              </div>
-              <div className="absolute left-12 right-0 top-0 bottom-8">
-                <div className="w-full h-full flex flex-col justify-between">
-                  <div className="w-full h-px bg-border"></div>
-                  <div className="w-full h-px bg-border"></div>
-                  <div className="w-full h-px bg-border"></div>
-                  <div className="w-full h-px bg-border"></div>
-                  <div className="w-full h-px bg-border"></div>
-                </div>
-                <svg
-                  className="absolute inset-0 w-full h-full"
-                  viewBox="0 0 600 100"
-                  preserveAspectRatio="xMidYMid meet"
-                >
-                  <defs>
-                    <linearGradient id="lift-gradient" x1="0%" y1="0%" x2="0%" y2="100%">
-                      <stop offset="0%" stopColor="#f59e0b" stopOpacity="0.15" />
-                      <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
-                    </linearGradient>
-                  </defs>
-                  {/* Area fill */}
-                  <path
-                    d="M0,90 L100,80 L200,75 L300,50 L400,40 L500,20 L600,20 L600,100 L0,100 Z"
-                    fill="url(#lift-gradient)"
-                  />
-                  {/* Line */}
-                  <path
-                    d="M0,90 L100,80 L200,75 L300,50 L400,40 L500,20 L600,20"
-                    fill="none"
-                    stroke="#f59e0b"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="3"
-                  />
-                  {/* Data points */}
-                  <circle className="fill-card stroke-orange-500" cx="0" cy="90" r="4" strokeWidth="2.5" />
-                  <circle className="fill-card stroke-orange-500" cx="100" cy="80" r="4" strokeWidth="2.5" />
-                  <circle className="fill-card stroke-orange-500" cx="200" cy="75" r="4" strokeWidth="2.5" />
-                  <circle className="fill-card stroke-orange-500" cx="300" cy="50" r="4" strokeWidth="2.5" />
-                  <circle className="fill-card stroke-orange-500" cx="400" cy="40" r="4" strokeWidth="2.5" />
-                  <circle className="fill-card stroke-orange-500" cx="500" cy="20" r="4" strokeWidth="2.5" />
-                  <circle className="fill-card stroke-orange-500" cx="600" cy="20" r="4" strokeWidth="2.5" />
-                </svg>
-              </div>
-              <div className="absolute left-12 right-0 bottom-0 flex justify-between text-xs text-muted-foreground">
-                <span>Jan</span>
-                <span>Feb</span>
-                <span>Mar</span>
-                <span>Apr</span>
-                <span>May</span>
-                <span>Jun</span>
-                <span>Jul</span>
-              </div>
-            </div>
-          </div>
-  
-          {/* Bottom Row: Volume Load & Personal Records */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Volume Load */}
-            {/* <div className="bg-card rounded-xl p-6 border border-border flex flex-col">
-              <div className="flex items-center justify-between mb-6">
-                <h3 className="text-card-foreground text-lg font-bold">Volume Load</h3>
-                <span className="text-xs text-muted-foreground">Weekly Total (lbs)</span>
-              </div>
-              <div className="flex-1 flex items-end justify-between gap-2 h-48 pt-4">
-                <div className="flex flex-col items-center gap-2 flex-1 group">
-                  <div className="w-full bg-blue-100 dark:bg-blue-900/30 rounded-t-sm h-[40%] group-hover:bg-primary transition-colors"></div>
-                  <span className="text-xs text-muted-foreground">W1</span>
-                </div>
-                <div className="flex flex-col items-center gap-2 flex-1 group">
-                  <div className="w-full bg-blue-100 dark:bg-blue-900/30 rounded-t-sm h-[55%] group-hover:bg-primary transition-colors"></div>
-                  <span className="text-xs text-muted-foreground">W2</span>
-                </div>
-                <div className="flex flex-col items-center gap-2 flex-1 group">
-                  <div className="w-full bg-blue-100 dark:bg-blue-900/30 rounded-t-sm h-[45%] group-hover:bg-primary transition-colors"></div>
-                  <span className="text-xs text-muted-foreground">W3</span>
-                </div>
-                <div className="flex flex-col items-center gap-2 flex-1 group">
-                  <div className="w-full bg-blue-100 dark:bg-blue-900/30 rounded-t-sm h-[70%] group-hover:bg-primary transition-colors"></div>
-                  <span className="text-xs text-muted-foreground">W4</span>
-                </div>
-                <div className="flex flex-col items-center gap-2 flex-1 group">
-                  <div className="w-full bg-primary rounded-t-sm h-[85%] relative">
-                    <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-gray-900 text-white text-[10px] px-1.5 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
-                      45,200 lbs
-                    </div>
-                  </div>
-                  <span className="text-xs text-card-foreground font-semibold">W5</span>
-                </div>
-              </div>
-            </div> */}
-  
-            {/* Personal Records */}
-            <div className="bg-card rounded-xl p-6 border border-border">
-              <div className="flex items-center justify-between mb-5">
-                <h3 className="text-card-foreground text-lg font-bold">Personal Records</h3>
-                <button className="text-primary hover:text-blue-700">
-                  <Plus className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="flex flex-col gap-3">
-                {/* PR 1 */}
-                <div className="flex items-center justify-between p-3 rounded-lg bg-muted border border-border">
-                  <div className="flex items-center gap-3">
-                    <div className="size-8 rounded-full bg-yellow-100 dark:bg-yellow-900/30 flex items-center justify-center text-yellow-600 dark:text-yellow-500">
-                      <Award className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-card-foreground">Back Squat</p>
-                      <p className="text-xs text-muted-foreground">Jun 12, 2023</p>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm font-bold text-card-foreground">225 lbs</p>
-                    <p className="text-xs text-muted-foreground">1 Rep Max</p>
-                  </div>
-                </div>
-  
-                {/* PR 2 */}
-                <div className="flex items-center justify-between p-3 rounded-lg bg-muted border border-border">
-                  <div className="flex items-center gap-3">
-                    <div className="size-8 rounded-full bg-yellow-100 dark:bg-yellow-900/30 flex items-center justify-center text-yellow-600 dark:text-yellow-500">
-                      <Award className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-card-foreground">Deadlift</p>
-                      <p className="text-xs text-muted-foreground">May 28, 2023</p>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm font-bold text-card-foreground">315 lbs</p>
-                    <p className="text-xs text-muted-foreground">3 Reps</p>
-                  </div>
-                </div>
-  
-                {/* PR 3 */}
-                <div className="flex items-center justify-between p-3 rounded-lg bg-muted border border-border">
-                  <div className="flex items-center gap-3">
-                    <div className="size-8 rounded-full bg-yellow-100 dark:bg-yellow-900/30 flex items-center justify-center text-yellow-600 dark:text-yellow-500">
-                      <Award className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-card-foreground">Pull Ups</p>
-                      <p className="text-xs text-muted-foreground">May 15, 2023</p>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm font-bold text-card-foreground">12 Reps</p>
-                    <p className="text-xs text-muted-foreground">Bodyweight</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-      </div>
-  
-      {selectedImage && (
-        <div 
-          className="fixed inset-0 bg-black/80 z-[100] flex items-center justify-center p-4"
-          onClick={() => setSelectedImage(null)}
+/** Measured progress only: bodyweight, each exercise per session (the app's measures) and progress photos. */
+export default function Progress({
+  clientId,
+  workoutLogs,
+  weights,
+}: {
+  clientId: string;
+  workoutLogs: Logs;
+  weights: Weights;
+}) {
+  return (
+    <div className="space-y-6">
+      <BodyweightSection weights={weights} />
+      <StrengthSection logs={workoutLogs} />
+      <PhotosSection clientId={clientId} weights={weights} />
+    </div>
+  );
+}
+
+function RangePicker({ value, onChange }: { value: Range; onChange: (r: Range) => void }) {
+  const copy = useMessages().clientDetail;
+  const options: [Range, string][] = [
+    ["30", copy.range30],
+    ["90", copy.range90],
+    ["all", copy.rangeAll],
+  ];
+  return (
+    <div className="flex rounded-lg border border-border bg-muted/50 p-0.5" role="radiogroup" aria-label={copy.range}>
+      {options.map(([r, label]) => (
+        <button
+          key={r}
+          type="button"
+          role="radio"
+          aria-checked={value === r}
+          onClick={() => onChange(r)}
+          className={cn(
+            "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+            value === r ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+          )}
         >
-          <div className="relative max-w-4xl w-full min-h-[200px] h-[min(90vh,900px)]">
-            <button 
-              className="absolute -top-12 right-0 text-white hover:text-gray-300 p-2"
-              onClick={() => setSelectedImage(null)}
-            >
-              <span className="sr-only">Close</span>
-              <X className="w-8 h-8" />
-            </button>
-            <Image
-              src={selectedImage}
-              alt="Full screen progress"
-              unoptimized
-              fill
-              className="object-contain rounded-lg"
-            />
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function BodyweightSection({ weights }: { weights: Weights }) {
+  const copy = useMessages().clientDetail;
+  const f = useClientFormats();
+  const [range, setRange] = useState<Range>("90");
+  const all = useMemo(() => (weights.status === "ready" ? weights.data : []), [weights]);
+  const today = useMemo(() => new Date(), []);
+  const shown = useMemo(() => {
+    if (range === "all") return all;
+    const since = today.getTime() - Number(range) * 86_400_000;
+    return all.filter((e) => e.date.getTime() >= since);
+  }, [all, range, today]);
+  const latest = all[all.length - 1];
+  const first = shown[0];
+  const change = latest && first && first !== latest ? latest.weight - first.weight : null;
+  const unit = latest?.unit ?? "kg";
+  const signed = (n: number) => signedWeight(f, n, unit);
+
+  return (
+    <Panel
+      title={copy.bodyweight}
+      description={latest ? copy.weighInCount(all.length) : undefined}
+      action={all.length > 1 && <RangePicker value={range} onChange={setRange} />}
+    >
+      {weights.status === "loading" && <Loading label={copy.loading} />}
+      {weights.status === "error" && <Retry onRetry={weights.reload} />}
+      {weights.status === "ready" && !latest && (
+        <EmptyState icon={<Scale className="h-5 w-5" />} title={copy.noWeighIns} hint={copy.noWeighInsHint} />
+      )}
+      {latest && (
+        <div className="grid gap-6 xl:grid-cols-[1fr_16rem]">
+          <div className="min-w-0">
+            <dl className="mb-5 grid grid-cols-3 gap-4">
+              <Stat label={copy.current} value={f.weight(latest.weight, unit)} hint={f.relative(latest.date)} />
+              <Stat
+                label={copy.change}
+                value={change !== null ? signed(change) : "—"}
+                hint={first && change !== null ? copy.since(f.date(first.date)) : undefined}
+              />
+              <Stat
+                label={copy.range}
+                value={
+                  shown.length
+                    ? `${f.number(Math.min(...shown.map((e) => e.weight)))}–${f.weight(Math.max(...shown.map((e) => e.weight)), unit)}`
+                    : "—"
+                }
+              />
+            </dl>
+            {shown.length >= 2 ? (
+              <LineChart
+                points={shown.map((e) => ({ date: e.date, value: e.weight, label: `${f.weight(e.weight, e.unit)} · ${f.date(e.date)}` }))}
+                formatTick={(v) => f.number(v)}
+                formatDate={f.date}
+                ariaLabel={copy.bodyweightTrend}
+              />
+            ) : (
+              <p className="rounded-lg border border-dashed border-border py-10 text-center text-sm text-muted-foreground">
+                {copy.notEnoughWeighIns}
+              </p>
+            )}
+          </div>
+          <div className="min-w-0">
+            <h3 className="mb-2 text-xs font-medium text-muted-foreground">{copy.weighIns}</h3>
+            <ul className="max-h-72 divide-y divide-border overflow-y-auto rounded-lg border border-border text-sm">
+              {[...all].reverse().map((e, i, list) => {
+                const previous = list[i + 1];
+                const delta = previous ? e.weight - previous.weight : null;
+                return (
+                  <li key={e.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="text-muted-foreground">{f.date(e.date)}</span>
+                    <span className="flex items-baseline gap-2 tabular-nums">
+                      {delta !== null && delta !== 0 && (
+                        <span className="text-xs text-muted-foreground">{delta > 0 ? "+" : "−"}{f.number(Math.abs(delta))}</span>
+                      )}
+                      <span className="font-medium text-foreground">{f.weight(e.weight, e.unit)}</span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         </div>
       )}
-    </>
+    </Panel>
+  );
+}
+
+function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T;
+  options: [T, string][];
+  onChange: (v: T) => void;
+  label: string;
+}) {
+  return (
+    <div className="flex rounded-lg border border-border bg-muted/50 p-0.5" role="radiogroup" aria-label={label}>
+      {options.map(([v, text]) => (
+        <button
+          key={v}
+          type="button"
+          role="radio"
+          aria-checked={value === v}
+          onClick={() => onChange(v)}
+          className={cn(
+            "whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+            value === v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+type SessionPoint = { date: Date; metrics: SessionMetrics };
+
+function StrengthSection({ logs }: { logs: Logs }) {
+  const copy = useMessages().clientDetail;
+  const f = useClientFormats();
+  // The app's exercise screen opens on best set volume; the coach starts from the same chart.
+  const [metric, setMetric] = useState<StrengthMetric>("bestSetVolume");
+
+  // Per exercise, each completed session's numbers, oldest first. Exercises never done with a weight are left out:
+  // every measure is weight-based, so their chart would be flat at zero.
+  const byExercise = useMemo(() => {
+    const map = new Map<string, SessionPoint[]>();
+    if (logs.status !== "ready") return map;
+    for (const log of logs.data) {
+      if (log.status !== "completed" || !log.day) continue;
+      for (const exercise of log.exercises) {
+        const metrics = sessionMetrics(exercise);
+        if (!metrics) continue;
+        const list = map.get(exercise.name) ?? [];
+        list.push({ date: log.completedAt ?? log.day, metrics });
+        map.set(exercise.name, list);
+      }
+    }
+    for (const [name, list] of map) {
+      if (!list.some((p) => p.metrics.heaviestWeight > 0)) map.delete(name);
+      else list.sort((a, b) => a.date.getTime() - b.date.getTime());
+    }
+    return map;
+  }, [logs]);
+
+  // Most-trained exercises first.
+  const names = useMemo(
+    () => [...byExercise.keys()].sort((a, b) => byExercise.get(b)!.length - byExercise.get(a)!.length || a.localeCompare(b)),
+    [byExercise]
+  );
+  const [picked, setPicked] = useState<string | null>(null);
+  const exercise = picked && byExercise.has(picked) ? picked : names[0];
+  const series = exercise ? byExercise.get(exercise)! : [];
+  const value = (p: SessionPoint) => p.metrics[metric];
+  const best = series.reduce<SessionPoint | null>((b, p) => (!b || value(p) > value(b) ? p : b), null);
+  const first = series[0];
+  const last = series[series.length - 1];
+
+  const setText = (set: LoggedSet) => copy.setWeightReps(f.number(set.weight ?? 0), set.reps ?? 0);
+  // The set behind a session's number; total volume is the whole session, so it has none.
+  const setFor = (p: SessionPoint) =>
+    metric === "heaviestWeight" ? setText(p.metrics.heaviestSet) : metric === "bestSetVolume" ? setText(p.metrics.bestVolumeSet) : null;
+  const kg = (n: number) => f.weight(metric === "heaviestWeight" ? n : Math.round(n));
+
+  const metricOptions: [StrengthMetric, string][] = [
+    ["heaviestWeight", copy.metricHeaviest],
+    ["bestSetVolume", copy.metricBestSet],
+    ["totalVolume", copy.metricTotal],
+  ];
+
+  return (
+    <Panel
+      title={copy.strength}
+      description={copy.strengthHint}
+      action={
+        names.length > 0 && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Segmented value={metric} options={metricOptions} onChange={setMetric} label={copy.metric} />
+            <select
+              value={exercise}
+              onChange={(e) => setPicked(e.target.value)}
+              aria-label={copy.exercise}
+              className="h-8 max-w-56 rounded-lg border border-border bg-card px-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              {names.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </div>
+        )
+      }
+    >
+      {logs.status === "loading" && <Loading label={copy.loadingWorkouts} />}
+      {logs.status === "error" && <Retry onRetry={logs.reload} />}
+      {logs.status === "ready" && names.length === 0 && (
+        <EmptyState icon={<Dumbbell className="h-5 w-5" />} title={copy.noLiftsYet} hint={copy.noLiftsYetHint} />
+      )}
+      {exercise && best && first && last && (
+        <>
+          <dl className="mb-5 grid grid-cols-3 gap-4">
+            <Stat label={copy.best} value={kg(value(best))} hint={[setFor(best), f.date(best.date)].filter(Boolean).join(" · ")} />
+            <Stat label={copy.lastSession} value={kg(value(last))} hint={[setFor(last), f.relative(last.date)].filter(Boolean).join(" · ")} />
+            <Stat
+              label={copy.change}
+              value={series.length > 1 ? signedWeight(f, Math.round((value(last) - value(first)) * 10) / 10) : "—"}
+              hint={copy.sessionsCount(series.length)}
+            />
+          </dl>
+          {series.length >= 2 ? (
+            <LineChart
+              points={series.map((p) => ({
+                date: p.date,
+                value: value(p),
+                label: [kg(value(p)), setFor(p), f.date(p.date)].filter(Boolean).join(" · "),
+              }))}
+              formatTick={(v) => f.number(v)}
+              formatDate={f.date}
+              ariaLabel={copy.strengthTrend(exercise)}
+            />
+          ) : (
+            <p className="rounded-lg border border-dashed border-border py-10 text-center text-sm text-muted-foreground">
+              {copy.notEnoughSessions}
+            </p>
+          )}
+        </>
+      )}
+    </Panel>
+  );
+}
+
+function PhotosSection({ clientId, weights }: { clientId: string; weights: Weights }) {
+  const copy = useMessages().clientDetail;
+  const f = useClientFormats();
+  const photosState = useProgressPhotos(clientId);
+  // Newest first; with the weigh-in from the same day, when there is one.
+  const photos = useMemo(() => {
+    if (photosState.status !== "ready") return [];
+    const entries = weights.status === "ready" ? weights.data : [];
+    return photosState.data.map((p) => ({ ...p, weighIn: entries.find((e) => isSameDay(e.date, p.date)) ?? null }));
+  }, [photosState, weights]);
+  const [open, setOpen] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (open === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(null);
+      if (e.key === "ArrowRight") setOpen((i) => (i === null ? i : Math.min(photos.length - 1, i + 1)));
+      if (e.key === "ArrowLeft") setOpen((i) => (i === null ? i : Math.max(0, i - 1)));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, photos.length]);
+
+  const current = open !== null ? photos[open] : null;
+  const caption = (p: (typeof photos)[number], date: string) =>
+    p.weighIn ? `${date} · ${f.weight(p.weighIn.weight, p.weighIn.unit)}` : date;
+
+  return (
+    <Panel title={copy.progressPhotos} description={photos.length ? copy.photoCount(photos.length) : undefined}>
+      {photosState.status === "loading" && <Loading label={copy.loading} />}
+      {photosState.status === "error" && <Retry onRetry={photosState.reload} />}
+      {photosState.status === "ready" && photos.length === 0 && (
+        <EmptyState icon={<Camera className="h-5 w-5" />} title={copy.noPhotos} hint={copy.noPhotosHint} />
+      )}
+      {photos.length > 0 && (
+        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {photos.map((p, i) => (
+            <li key={p.id}>
+              <button
+                type="button"
+                onClick={() => setOpen(i)}
+                className="group block w-full overflow-hidden rounded-lg border border-border bg-muted text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <div className="relative aspect-[3/4]">
+                  <Image src={p.url} alt={copy.photoFrom(f.date(p.date))} fill unoptimized className="object-cover transition-transform group-hover:scale-[1.02]" />
+                </div>
+                <div className="flex items-center justify-between px-2.5 py-1.5 text-xs">
+                  <span className="text-foreground">{f.date(p.date)}</span>
+                  {p.weighIn && <span className="tabular-nums text-muted-foreground">{f.weight(p.weighIn.weight, p.weighIn.unit)}</span>}
+                </div>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {current && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label={copy.photoFrom(f.date(current.date))}
+          onClick={() => setOpen(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setOpen(null)}
+            aria-label={copy.close}
+            className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <figure className="flex max-h-full flex-col items-center" onClick={(e) => e.stopPropagation()}>
+            <div className="relative h-[80vh] w-[60vh] max-w-[90vw]">
+              <Image src={current.url} alt="" fill unoptimized className="rounded-lg object-contain" />
+            </div>
+            <figcaption className="mt-3 text-sm text-white/80">{caption(current, f.dateLong(current.date))}</figcaption>
+          </figure>
+        </div>
+      )}
+    </Panel>
   );
 }

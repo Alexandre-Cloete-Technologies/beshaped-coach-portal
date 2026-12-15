@@ -8,6 +8,7 @@ import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { fetchScopedClients } from "@/lib/coachScope";
 import { assignProgramToClient } from "@/lib/programAssignment";
 
+import { useToast } from "@/lib/toast";
 interface AssignProgramModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -26,6 +27,7 @@ interface ProgramOption {
 }
 
 export default function AssignProgramModal({ isOpen, onClose, onAssigned }: AssignProgramModalProps) {
+  const toast = useToast();
   const { uid, role } = useSignedInCoach();
   const [loading, setLoading] = useState(false);
   const [users, setUsers] = useState<UserOption[]>([]);
@@ -70,7 +72,7 @@ export default function AssignProgramModal({ isOpen, onClose, onAssigned }: Assi
 
           return {
             id: d.id,
-            name: data.displayName || data.username || data.email || "Unknown User",
+            name: data.displayName || data.username || data.email || "Unnamed client",
             currentProgram,
           };
         });
@@ -127,7 +129,7 @@ export default function AssignProgramModal({ isOpen, onClose, onAssigned }: Assi
       onClose();
     } catch (error) {
       console.error("Error assigning program:", error);
-      alert("Failed to assign program. Please try again.");
+      toast.error("Failed to assign program. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -141,8 +143,8 @@ export default function AssignProgramModal({ isOpen, onClose, onAssigned }: Assi
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-border">
           <div>
-            <h2 className="text-lg font-semibold text-card-foreground">Assign Program</h2>
-            <p className="text-xs text-muted-foreground mt-0.5">Assign a training program to a user</p>
+            <h2 className="text-lg font-semibold text-card-foreground">Assign program</h2>
+            <p className="text-xs text-muted-foreground mt-0.5">Give one of your clients a training program</p>
           </div>
           <button
             onClick={onClose}
@@ -155,19 +157,19 @@ export default function AssignProgramModal({ isOpen, onClose, onAssigned }: Assi
         {/* Form */}
         <form onSubmit={handleSubmit} className="px-6 py-6">
           <div className="space-y-5">
-            {/* User Select */}
+            {/* Client select */}
             <div>
               <label className="flex items-center gap-2 text-xs font-medium text-card-foreground mb-2">
                 <Users className="w-3.5 h-3.5 text-muted-foreground" />
-                User *
+                Client *
               </label>
               <select
                 value={selectedUserId}
                 onChange={(e) => setSelectedUserId(e.target.value)}
                 disabled={loadingData}
-                className="w-full h-11 px-3 rounded-lg border border-border bg-background text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all appearance-none"
+                className="w-full h-11 px-3 rounded-lg border border-border bg-card text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all appearance-none"
               >
-                <option value="">{loadingData ? "Loading users..." : "Select a User"}</option>
+                <option value="">{loadingData ? "Loading clients..." : "Choose a client"}</option>
                 {users.map((user) => (
                   <option key={user.id} value={user.id}>
                     {user.name}
@@ -175,7 +177,7 @@ export default function AssignProgramModal({ isOpen, onClose, onAssigned }: Assi
                 ))}
               </select>
 
-              {/* Warning if user already has a program */}
+              {/* Warning if the client already has a program */}
               {hasExistingProgram && (
                 <div className="flex items-start gap-2.5 mt-3 p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700/50">
                   <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
@@ -198,9 +200,9 @@ export default function AssignProgramModal({ isOpen, onClose, onAssigned }: Assi
                 value={selectedProgramId}
                 onChange={(e) => setSelectedProgramId(e.target.value)}
                 disabled={loadingData}
-                className="w-full h-11 px-3 rounded-lg border border-border bg-background text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all appearance-none"
+                className="w-full h-11 px-3 rounded-lg border border-border bg-card text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all appearance-none"
               >
-                <option value="">{loadingData ? "Loading programs..." : "Select a Program"}</option>
+                <option value="">{loadingData ? "Loading programs..." : "Choose a program"}</option>
                 {programs.map((program) => (
                   <option key={program.id} value={program.id}>
                     {program.name}
@@ -216,16 +218,16 @@ export default function AssignProgramModal({ isOpen, onClose, onAssigned }: Assi
           <button
             type="button"
             onClick={onClose}
-            className="h-10 px-4 rounded-lg border border-border bg-background text-xs text-card-foreground font-medium hover:bg-accent transition-colors"
+            className="h-10 px-4 rounded-lg border border-border bg-card text-xs text-card-foreground font-medium hover:bg-accent transition-colors"
           >
             Cancel
           </button>
           <button
             onClick={handleSubmit}
             disabled={loading || !selectedUserId || !selectedProgramId}
-            className="h-10 px-5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="h-10 px-5 rounded-lg bg-action text-white text-xs font-medium hover:bg-action-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {loading ? "Assigning..." : "Assign Program"}
+            {loading ? "Assigning…" : "Assign program"}
           </button>
         </div>
       </div>

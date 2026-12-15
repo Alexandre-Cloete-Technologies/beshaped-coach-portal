@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "./AuthProvider";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 
 /** Routes anyone can open. Everything else needs a signed-in coach or admin. */
 const PUBLIC_PATHS = new Set(["/login"]);
@@ -18,12 +19,13 @@ export function safeNextPath(next: string | null | undefined): string {
   return next;
 }
 
-export function FullScreenLoader({ label = "Loading…" }: { label?: string }) {
+export function FullScreenLoader({ label }: { label?: string }) {
+  const t = useMessages();
   return (
     <div className="min-h-screen bg-background flex items-center justify-center" role="status" aria-live="polite">
       <div className="text-center">
         <div className="animate-spin rounded-full h-10 w-10 border-2 border-primary border-t-transparent mx-auto mb-3" />
-        <p className="text-sm text-muted-foreground">{label}</p>
+        <p className="text-sm text-muted-foreground">{label ?? t.loading}</p>
       </div>
     </div>
   );
@@ -37,6 +39,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   const { state } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
+  const t = useMessages();
   const isPublic = isPublicPath(pathname);
 
   useEffect(() => {
@@ -52,5 +55,5 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
 
   if (isPublic) return <>{children}</>;
   if (state.status === "signedIn") return <>{children}</>;
-  return <FullScreenLoader label={state.status === "loading" ? "Checking your session…" : "Redirecting to sign in…"} />;
+  return <FullScreenLoader label={state.status === "loading" ? t.checkingSession : t.redirectingToSignIn} />;
 }

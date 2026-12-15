@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MUSCLE_GROUP_ORDER, exerciseGroupFromDoc, getCategoryFromMuscle } from "@/lib/exerciseConstants";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { requireServerResult } from "@/lib/firebase/serverResult";
 import type { ModalExercise } from "../../components/WorkoutEditorModal";
 
 // === Types ===
@@ -81,6 +83,8 @@ export interface WorkoutTemplate {
   description?: string;
   tags?: string[];
   templateExercises?: WorkoutTemplateExercise[];
+  /** Who made it: the coach's uid on newer workouts; older ones may hold "coach"/"admin" or nothing. */
+  createdBy?: string;
 }
 
 export interface WorkoutCard {
@@ -94,77 +98,40 @@ export interface WorkoutCard {
 
 // === Muscle group helpers ===
 
-export const muscleGroupOrder = [
-  "Chest",
-  "Back",
-  "Shoulders",
-  "Arms",
-  "Legs",
-  "Core",
-  "Full Body",
-  "Cardio",
-  "Other",
-];
+// The shared list and rule (lib/exerciseConstants): includes Neck, same grouping as every other exercise list.
+export const muscleGroupOrder: string[] = [...MUSCLE_GROUP_ORDER];
+export { getCategoryFromMuscle };
 
-const muscleToCategory: Record<string, string> = {
-  // Chest
-  chest: "Chest", pectorals: "Chest", pecs: "Chest", "upper chest": "Chest", "lower chest": "Chest",
-  // Back
-  back: "Back", lats: "Back", "latissimus dorsi": "Back", rhomboids: "Back", traps: "Back", trapezius: "Back", "lower back": "Back", "erector spinae": "Back", "rear delts": "Back", "upper back": "Back", "mid back": "Back",
-  // Shoulders
-  shoulders: "Shoulders", delts: "Shoulders", deltoids: "Shoulders", "front delts": "Shoulders", "side delts": "Shoulders", "lateral delts": "Shoulders", "anterior deltoid": "Shoulders", "posterior deltoid": "Shoulders", "rotator cuff": "Shoulders",
-  // Arms
-  arms: "Arms", biceps: "Arms", triceps: "Arms", forearms: "Arms", brachialis: "Arms", bicep: "Arms", tricep: "Arms", forearm: "Arms", wrists: "Arms",
-  // Legs
-  legs: "Legs", quads: "Legs", quadriceps: "Legs", hamstrings: "Legs", glutes: "Legs", gluteus: "Legs", calves: "Legs", calf: "Legs", "hip flexors": "Legs", adductors: "Legs", abductors: "Legs", thighs: "Legs", "lower body": "Legs",
-  // Core
-  core: "Core", abs: "Core", abdominals: "Core", obliques: "Core", "lower abs": "Core", "upper abs": "Core", "transverse abdominis": "Core", hip: "Core", pelvis: "Core",
-  // Full Body
-  "full body": "Full Body", compound: "Full Body", "total body": "Full Body", "whole body": "Full Body",
-  // Cardio
-  cardio: "Cardio", cardiovascular: "Cardio", heart: "Cardio", conditioning: "Cardio", endurance: "Cardio",
+// === Save check ===
+
+/** An exercise in the program that isn't in the exercise library (its id is missing or unknown). */
+export type UnknownProgramExercise = { phaseName: string; workoutName: string; exerciseName: string };
+
+/**
+ * Exercises the program points at that aren't in the library. The mobile app loads each exercise by its id, so a
+ * program must never be saved with one of these (beshaped-coach-portal: no mock or invented exercise ids).
+ */
+export const findUnknownExercises = (
+  data: ProgramFormData,
+  libraryIds: ReadonlySet<string>
+): UnknownProgramExercise[] => {
+  const unknown: UnknownProgramExercise[] = [];
+  data.phases.forEach((phase, phaseIdx) => {
+    phase.workouts.forEach((workout) => {
+      if (workout.isRestDay) return;
+      for (const ex of workout.exercises || []) {
+        if (!ex.exerciseId || !libraryIds.has(ex.exerciseId)) {
+          unknown.push({
+            phaseName: phase.name || `Phase ${phaseIdx + 1}`,
+            workoutName: workout.workoutName || "Untitled workout",
+            exerciseName: ex.exerciseName || "Unnamed exercise",
+          });
+        }
+      }
+    });
+  });
+  return unknown;
 };
-
-export const getCategoryFromMuscle = (muscle: string): string => {
-  if (!muscle) return "Other";
-  const normalized = muscle.toLowerCase().trim();
-  if (muscleToCategory[normalized]) return muscleToCategory[normalized];
-  for (const [key, category] of Object.entries(muscleToCategory)) {
-    if (normalized.includes(key) || key.includes(normalized)) return category;
-  }
-  for (const category of muscleGroupOrder) {
-    if (normalized.includes(category.toLowerCase())) return category;
-  }
-  return "Other";
-};
-
-// === Mock data (fallbacks) ===
-
-export const mockExercises: EditExercise[] = [
-  { id: "1", name: "Barbell Bench Press", muscleGroup: "Chest", equipment: "Barbell", difficulty: "intermediate" },
-  { id: "2", name: "Incline Dumbbell Press", muscleGroup: "Chest", equipment: "Dumbbells", difficulty: "intermediate" },
-  { id: "3", name: "Cable Flyes", muscleGroup: "Chest", equipment: "Cable Machine", difficulty: "beginner" },
-  { id: "4", name: "Push-ups", muscleGroup: "Chest", equipment: "Bodyweight", difficulty: "beginner" },
-  { id: "5", name: "Pull-ups", muscleGroup: "Back", equipment: "Pull-up Bar", difficulty: "intermediate" },
-  { id: "6", name: "Barbell Rows", muscleGroup: "Back", equipment: "Barbell", difficulty: "intermediate" },
-  { id: "7", name: "Lat Pulldowns", muscleGroup: "Back", equipment: "Cable Machine", difficulty: "beginner" },
-  { id: "8", name: "Seated Cable Rows", muscleGroup: "Back", equipment: "Cable Machine", difficulty: "beginner" },
-  { id: "9", name: "Deadlift", muscleGroup: "Back", equipment: "Barbell", difficulty: "advanced" },
-  { id: "10", name: "Overhead Press", muscleGroup: "Shoulders", equipment: "Barbell", difficulty: "intermediate" },
-  { id: "11", name: "Lateral Raises", muscleGroup: "Shoulders", equipment: "Dumbbells", difficulty: "beginner" },
-  { id: "12", name: "Face Pulls", muscleGroup: "Shoulders", equipment: "Cable Machine", difficulty: "beginner" },
-  { id: "13", name: "Barbell Curl", muscleGroup: "Arms", equipment: "Barbell", difficulty: "beginner" },
-  { id: "14", name: "Tricep Pushdowns", muscleGroup: "Arms", equipment: "Cable Machine", difficulty: "beginner" },
-  { id: "15", name: "Hammer Curls", muscleGroup: "Arms", equipment: "Dumbbells", difficulty: "beginner" },
-  { id: "16", name: "Barbell Back Squat", muscleGroup: "Legs", equipment: "Barbell", difficulty: "intermediate" },
-  { id: "17", name: "Romanian Deadlift", muscleGroup: "Legs", equipment: "Barbell", difficulty: "intermediate" },
-  { id: "18", name: "Leg Press", muscleGroup: "Legs", equipment: "Machine", difficulty: "beginner" },
-  { id: "19", name: "Leg Curls", muscleGroup: "Legs", equipment: "Machine", difficulty: "beginner" },
-  { id: "20", name: "Calf Raises", muscleGroup: "Legs", equipment: "Machine", difficulty: "beginner" },
-  { id: "21", name: "Plank", muscleGroup: "Core", equipment: "Bodyweight", difficulty: "beginner" },
-  { id: "22", name: "Cable Crunches", muscleGroup: "Core", equipment: "Cable Machine", difficulty: "beginner" },
-  { id: "23", name: "Hanging Leg Raises", muscleGroup: "Core", equipment: "Pull-up Bar", difficulty: "intermediate" },
-];
 
 // === Defaults / factories ===
 
@@ -180,16 +147,51 @@ const emptyWorkout = (dayIdx: number): InternalWorkout => ({
 });
 
 /**
- * A phaseId that can't collide with another phase of the program (the default "phase_1" or an earlier
+ * A phaseId that can't collide with another phase of the program (older programs' "phase_1" or an earlier
  * `phase_${Date.now()}_${index}`). Workout log doc ids contain it, so it must stay stable and never be
  * reused (decided 2026-10-20, beshaped-backend#38): only [A-Za-z0-9_-], at most 40 characters.
  */
 const newPhaseId = (): string =>
   `phase_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
-const makeEmptyPhase = (index: number, durationWeeks: number): InternalPhase => ({
-  phaseId: `phase_${Date.now()}_${index}`,
-  name: `Phase ${index + 1}`,
+/** Whether a program has anything a coach entered: a name, description, extra phases, or any workout/rest day. */
+export const programHasContent = (p: ProgramFormData): boolean =>
+  p.name.trim() !== "" ||
+  p.description.trim() !== "" ||
+  p.phases.length > 1 ||
+  p.phases.some((phase) => phase.workouts.some((w) => w.isRestDay || !!w.workoutName));
+
+/** A day in the program: which phase, and the day's index within that phase. */
+export interface DaySlot {
+  phaseIdx: number;
+  dayIdx: number;
+}
+
+/**
+ * What moves when a day is copied or moved: the workout (or rest day) itself, never the slot's week/day numbers.
+ * Per-position workout ids ("workout_<phase>_<day>") are cleared so the save gives the new position its own id;
+ * saved-workout ids are kept. Exercises are deep-copied.
+ */
+const dayContent = (w: InternalWorkout): Omit<InternalWorkout, "dayNumber" | "weekNumber"> => ({
+  isRestDay: w.isRestDay,
+  workoutId: w.workoutId && !w.workoutId.startsWith("workout_") ? w.workoutId : null,
+  workoutName: w.isRestDay ? null : w.workoutName,
+  description: w.description || "",
+  estimatedDuration: w.estimatedDuration || 0,
+  exercises: (w.exercises || []).map((ex) => ({ ...ex, musclesInvolved: [...(ex.musclesInvolved || [])] })),
+});
+
+/** The default name of the phase at `index` ("Phase 1"); the builder passes its own, translated one. */
+const englishPhaseName = (n: number) => `Phase ${n}`;
+const englishCopyName = (name: string) => `${name} (copy)`;
+
+const makeEmptyPhase = (
+  index: number,
+  durationWeeks: number,
+  phaseName: (n: number) => string = englishPhaseName
+): InternalPhase => ({
+  phaseId: newPhaseId(),
+  name: phaseName(index + 1),
   description: "",
   order: index,
   durationWeeks,
@@ -197,16 +199,17 @@ const makeEmptyPhase = (index: number, durationWeeks: number): InternalPhase => 
   workouts: Array.from({ length: durationWeeks * 7 }, (_, i) => emptyWorkout(i)),
 });
 
-const createDefaultProgram = (): ProgramFormData => ({
+const createDefaultProgram = (phaseName: (n: number) => string = englishPhaseName): ProgramFormData => ({
   name: "",
   description: "",
   accessType: "free",
   price: null,
   phases: [
     {
-      phaseId: "phase_1",
-      name: "Phase 1",
-      description: "Define the focus for this phase",
+      // Unique, never "phase_1": a cleared or restarted program must not reuse an earlier phase's id.
+      phaseId: newPhaseId(),
+      name: phaseName(1),
+      description: "",
       order: 0,
       durationWeeks: 2,
       focusAreas: [],
@@ -327,11 +330,102 @@ export interface UseProgramEditorOptions {
   draftKey?: string;
   /** When true, all phase cards start expanded (e.g. program detail). Default: only phase 1. */
   defaultExpandAllPhases?: boolean;
+  /** Names for new phases ("Phase 2") and duplicated ones ("Phase 2 (copy)"), in the coach's language. */
+  phaseName?: (n: number) => string;
+  copyName?: (name: string) => string;
 }
 
 export interface SelectedSlot {
   phaseIdx: number;
   dayIdx: number;
+}
+
+/** The saved workouts for the builder sidebar (no state; the hook applies the result). */
+async function loadWorkoutTemplates(): Promise<WorkoutTemplate[]> {
+  // Offline, getDocs answers from the (empty) cache instead of failing: count that as a failed load, so the panel
+  // says it couldn't load rather than "No saved workouts yet".
+  const workoutsSnapshot = requireServerResult(await getDocs(collection(db, "workouts")));
+  if (workoutsSnapshot.empty) return [];
+
+  const fetchedTemplates: WorkoutTemplate[] = [];
+
+  workoutsSnapshot.docs.forEach((workoutDoc) => {
+    const data = workoutDoc.data() as Record<string, unknown>;
+    const rawExercises = Array.isArray(data.exercises) ? data.exercises : [];
+
+    const templateExercises: WorkoutTemplateExercise[] = rawExercises.map(
+      (exercise) => {
+        const exerciseData = (exercise && typeof exercise === "object"
+          ? exercise
+          : {}) as Record<string, unknown>;
+        return {
+          exerciseId:
+            typeof exerciseData.exerciseId === "string"
+              ? exerciseData.exerciseId
+              : undefined,
+          exerciseName:
+            typeof exerciseData.exerciseName === "string" &&
+            exerciseData.exerciseName.trim()
+              ? exerciseData.exerciseName.trim()
+              : typeof exerciseData.name === "string" &&
+                  exerciseData.name.trim()
+                ? exerciseData.name.trim()
+                : "Unnamed Exercise",
+          targetSets:
+            typeof exerciseData.targetSets === "number"
+              ? exerciseData.targetSets
+              : typeof exerciseData.sets === "number"
+                ? exerciseData.sets
+                : undefined,
+          targetReps:
+            typeof exerciseData.targetReps === "string"
+              ? exerciseData.targetReps
+              : typeof exerciseData.repsRange === "string"
+                ? exerciseData.repsRange
+                : undefined,
+          restPeriod:
+            typeof exerciseData.restPeriod === "string"
+              ? exerciseData.restPeriod
+              : undefined,
+          notes:
+            typeof exerciseData.notes === "string" ||
+            exerciseData.notes === null
+              ? (exerciseData.notes as string | null)
+              : undefined,
+        };
+      }
+    );
+
+    const workoutName =
+      typeof data.name === "string" && data.name.trim()
+        ? data.name.trim()
+        : "Untitled Workout";
+    const exerciseCount = rawExercises.length;
+    const estimatedDuration =
+      typeof data.estimatedDuration === "number" &&
+      Number.isFinite(data.estimatedDuration)
+        ? data.estimatedDuration
+        : exerciseCount * 5;
+
+    fetchedTemplates.push({
+      id: workoutDoc.id,
+      name: workoutName,
+      exercises: exerciseCount,
+      duration: estimatedDuration,
+      category: "saved",
+      description:
+        typeof data.description === "string" ? data.description : "",
+      tags: Array.isArray(data.tags)
+        ? (data.tags as unknown[]).filter(
+            (tag): tag is string => typeof tag === "string"
+          )
+        : [],
+      templateExercises,
+      createdBy: typeof data.createdBy === "string" ? data.createdBy : undefined,
+    });
+  });
+
+  return fetchedTemplates;
 }
 
 // === Hook ===
@@ -340,71 +434,69 @@ export function useProgramEditor({
   initialProgram,
   draftKey,
   defaultExpandAllPhases = false,
+  phaseName = englishPhaseName,
+  copyName = englishCopyName,
 }: UseProgramEditorOptions) {
   // Program state
-  const [program, setProgram] = useState<ProgramFormData>(() =>
-    normalizeInitialProgram(initialProgram)
-  );
+  // A saved browser draft (builder only, when draftKey is set) wins over the initial program. Read once here:
+  // protected pages only render in the browser, after sign-in, so localStorage is available. The draft is stored as
+  // { savedAt, program }; older drafts were the bare program.
+  const [initialState] = useState<{ program: ProgramFormData; restoredDraftAt: number | null }>(() => {
+    if (draftKey && typeof window !== "undefined") {
+      try {
+        const stored = localStorage.getItem(draftKey);
+        if (stored) {
+          const parsed = JSON.parse(stored) as { savedAt?: number; program?: Partial<ProgramFormData> } & Partial<ProgramFormData>;
+          const restored = normalizeInitialProgram(parsed.program ?? parsed);
+          return {
+            program: restored,
+            restoredDraftAt: programHasContent(restored) ? (typeof parsed.savedAt === "number" ? parsed.savedAt : 0) : null,
+          };
+        }
+      } catch {
+        // ignore a corrupt draft
+      }
+    }
+    return {
+      program: initialProgram ? normalizeInitialProgram(initialProgram) : createDefaultProgram(phaseName),
+      restoredDraftAt: null,
+    };
+  });
+  const [program, setProgram] = useState<ProgramFormData>(initialState.program);
+  /** When a draft with real content was restored on open: its save time (0 if unknown), else null. */
+  const [restoredDraftAt, setRestoredDraftAt] = useState<number | null>(initialState.restoredDraftAt);
 
-  // Keep editor state in sync when the parent passes a new program (e.g. detail
-  // page after fetch, or after save). Builder omits this prop: effect no-ops.
-  // We key off object identity, not JSON.stringify, so Firestore/undefined fields
-  // cannot break the sync the way stringify could.
-  useEffect(() => {
-    if (initialProgram == null) return;
-    setProgram(normalizeInitialProgram(initialProgram));
-  }, [initialProgram]);
+  // Keep editor state in sync when the parent passes a new program (e.g. detail page after fetch, or after
+  // save). Done during render, React's pattern for adjusting state when a prop changes. Keyed off object
+  // identity, not JSON.stringify, so Firestore/undefined fields can't break the sync.
+  const [syncedInitialProgram, setSyncedInitialProgram] = useState(initialProgram);
+  if (initialProgram !== syncedInitialProgram) {
+    setSyncedInitialProgram(initialProgram);
+    if (initialProgram != null) setProgram(normalizeInitialProgram(initialProgram));
+  }
 
   // Exercise library
   const [exercises, setExercises] = useState<EditExercise[]>([]);
   const [loadingExercises, setLoadingExercises] = useState(true);
+  // A failed load blocks adding exercises and saving; it never falls back to placeholder exercises.
+  const [exercisesError, setExercisesError] = useState<string | null>(null);
+  const [exercisesReloadKey, setExercisesReloadKey] = useState(0);
+  const reloadExercises = useCallback(() => setExercisesReloadKey((k) => k + 1), []);
 
   useEffect(() => {
     let cancelled = false;
     const fetchExercises = async () => {
       try {
         setLoadingExercises(true);
-        const exercisesSnapshot = await getDocs(collection(db, "exercises"));
-
-        if (exercisesSnapshot.empty) {
-          if (!cancelled) setExercises(mockExercises);
-          return;
-        }
+        setExercisesError(null);
+        const exercisesSnapshot = requireServerResult(await getDocs(collection(db, "exercises")));
 
         const fetched: EditExercise[] = exercisesSnapshot.docs.map((docSnap) => {
           const data = docSnap.data() as Record<string, unknown>;
-          let rawMuscle: unknown =
-            data.muscleGroup ||
-            data.muscle_group ||
-            data.muscle ||
-            data.muscles ||
-            data.target ||
-            data.bodyPart ||
-            data.primaryMuscle ||
-            data.primary_muscle ||
-            data.musclesInvolved ||
-            data.muscles_involved ||
-            data.muscleGroups ||
-            data.muscle_groups ||
-            data.category ||
-            data.primaryGroup ||
-            "";
-
-          if (Array.isArray(rawMuscle) && rawMuscle.length > 0) {
-            rawMuscle = rawMuscle[0];
-          } else if (rawMuscle && typeof rawMuscle === "object") {
-            const muscleObj = rawMuscle as Record<string, unknown>;
-            rawMuscle =
-              (muscleObj.name as string) ||
-              (muscleObj.title as string) ||
-              (muscleObj.slug as string) ||
-              "";
-          }
-
           return {
             id: docSnap.id,
             name: (data.name as string) || "Unnamed Exercise",
-            muscleGroup: getCategoryFromMuscle(String(rawMuscle)),
+            muscleGroup: exerciseGroupFromDoc(data),
             musclesInvolved: Array.isArray(data.musclesInvolved)
               ? (data.musclesInvolved as string[])
               : Array.isArray(data.primaryMuscles)
@@ -415,12 +507,13 @@ export function useProgramEditor({
           };
         });
 
-        if (!cancelled) {
-          setExercises(fetched.length > 0 ? fetched : mockExercises);
-        }
+        if (!cancelled) setExercises(fetched);
       } catch (error) {
         console.error("Error fetching exercises:", error);
-        if (!cancelled) setExercises(mockExercises);
+        if (!cancelled) {
+          setExercises([]);
+          setExercisesError("Couldn't load the exercise library.");
+        }
       } finally {
         if (!cancelled) setLoadingExercises(false);
       }
@@ -430,7 +523,7 @@ export function useProgramEditor({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [exercisesReloadKey]);
 
   // Saved workout templates (consumed by the sidebar "Saved Workouts" list)
   const [savedTemplates, setSavedTemplates] = useState<WorkoutTemplate[]>([]);
@@ -439,107 +532,42 @@ export function useProgramEditor({
     null
   );
 
+  // Refresh (after a template is saved, renamed or deleted); awaitable.
   const fetchWorkoutTemplates = useCallback(async () => {
+    setLoadingTemplates(true);
+    setTemplateFetchError(null);
     try {
-      setLoadingTemplates(true);
-      setTemplateFetchError(null);
-
-      const workoutsSnapshot = await getDocs(collection(db, "workouts"));
-      if (workoutsSnapshot.empty) {
-        setSavedTemplates([]);
-        return;
-      }
-
-      const fetchedTemplates: WorkoutTemplate[] = [];
-
-      workoutsSnapshot.docs.forEach((workoutDoc) => {
-        const data = workoutDoc.data() as Record<string, unknown>;
-        const rawExercises = Array.isArray(data.exercises) ? data.exercises : [];
-
-        const templateExercises: WorkoutTemplateExercise[] = rawExercises.map(
-          (exercise) => {
-            const exerciseData = (exercise && typeof exercise === "object"
-              ? exercise
-              : {}) as Record<string, unknown>;
-            return {
-              exerciseId:
-                typeof exerciseData.exerciseId === "string"
-                  ? exerciseData.exerciseId
-                  : undefined,
-              exerciseName:
-                typeof exerciseData.exerciseName === "string" &&
-                exerciseData.exerciseName.trim()
-                  ? exerciseData.exerciseName.trim()
-                  : typeof exerciseData.name === "string" &&
-                      exerciseData.name.trim()
-                    ? exerciseData.name.trim()
-                    : "Unnamed Exercise",
-              targetSets:
-                typeof exerciseData.targetSets === "number"
-                  ? exerciseData.targetSets
-                  : typeof exerciseData.sets === "number"
-                    ? exerciseData.sets
-                    : undefined,
-              targetReps:
-                typeof exerciseData.targetReps === "string"
-                  ? exerciseData.targetReps
-                  : typeof exerciseData.repsRange === "string"
-                    ? exerciseData.repsRange
-                    : undefined,
-              restPeriod:
-                typeof exerciseData.restPeriod === "string"
-                  ? exerciseData.restPeriod
-                  : undefined,
-              notes:
-                typeof exerciseData.notes === "string" ||
-                exerciseData.notes === null
-                  ? (exerciseData.notes as string | null)
-                  : undefined,
-            };
-          }
-        );
-
-        const workoutName =
-          typeof data.name === "string" && data.name.trim()
-            ? data.name.trim()
-            : "Untitled Workout";
-        const exerciseCount = rawExercises.length;
-        const estimatedDuration =
-          typeof data.estimatedDuration === "number" &&
-          Number.isFinite(data.estimatedDuration)
-            ? data.estimatedDuration
-            : exerciseCount * 5;
-
-        fetchedTemplates.push({
-          id: workoutDoc.id,
-          name: workoutName,
-          exercises: exerciseCount,
-          duration: estimatedDuration,
-          category: "saved",
-          description:
-            typeof data.description === "string" ? data.description : "",
-          tags: Array.isArray(data.tags)
-            ? (data.tags as unknown[]).filter(
-                (tag): tag is string => typeof tag === "string"
-              )
-            : [],
-          templateExercises,
-        });
-      });
-
-      setSavedTemplates(fetchedTemplates);
+      setSavedTemplates(await loadWorkoutTemplates());
     } catch (error) {
       console.error("Error fetching workout templates:", error);
-      setTemplateFetchError("Failed to load saved templates.");
+      setTemplateFetchError("Couldn't load your saved workouts. Check your connection.");
       setSavedTemplates([]);
     } finally {
       setLoadingTemplates(false);
     }
   }, []);
 
+  // First load (loadingTemplates starts true).
   useEffect(() => {
-    fetchWorkoutTemplates();
-  }, [fetchWorkoutTemplates]);
+    let cancelled = false;
+    loadWorkoutTemplates()
+      .then((templates) => {
+        if (!cancelled) setSavedTemplates(templates);
+      })
+      .catch((error) => {
+        console.error("Error fetching workout templates:", error);
+        if (!cancelled) {
+          setTemplateFetchError("Couldn't load your saved workouts. Check your connection.");
+          setSavedTemplates([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingTemplates(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Grouped exercises by muscle group
   const [searchQuery, setSearchQuery] = useState("");
@@ -666,7 +694,7 @@ export function useProgramEditor({
 
   const addPhase = useCallback(() => {
     setProgram((prev) => {
-      const newPhase = makeEmptyPhase(prev.phases.length, 1);
+      const newPhase = makeEmptyPhase(prev.phases.length, 1, phaseName);
       const next = { ...prev, phases: [...prev.phases, newPhase] };
       setExpandedPhases((prevExpanded) => {
         const set = new Set(prevExpanded);
@@ -675,12 +703,91 @@ export function useProgramEditor({
       });
       return next;
     });
-  }, []);
+  }, [phaseName]);
 
   const deletePhase = useCallback((phaseIdx: number) => {
     setProgram((prev) => {
       if (prev.phases.length <= 1) return prev;
       const phases = prev.phases.filter((_, i) => i !== phaseIdx);
+      return { ...prev, phases };
+    });
+  }, []);
+
+  /** Duplicate a phase right after itself, with a new (never reused) phaseId. */
+  const duplicatePhase = useCallback((phaseIdx: number) => {
+    setProgram((prev) => {
+      const source = prev.phases[phaseIdx];
+      if (!source) return prev;
+      const copy: InternalPhase = {
+        ...source,
+        phaseId: newPhaseId(),
+        name: copyName(source.name || phaseName(phaseIdx + 1)),
+        focusAreas: [...(source.focusAreas || [])],
+        workouts: source.workouts.map((w) => ({ ...w, ...dayContent(w) })),
+      };
+      const phases = [...prev.phases];
+      phases.splice(phaseIdx + 1, 0, copy);
+      setExpandedPhases((expanded) => new Set(expanded).add(copy.phaseId));
+      return { ...prev, phases: phases.map((p, i) => ({ ...p, order: i })) };
+    });
+  }, [phaseName, copyName]);
+
+  /** Move a phase one place up (-1) or down (+1). Phase ids stay, so clients' logs keep matching. */
+  const movePhase = useCallback((phaseIdx: number, direction: -1 | 1) => {
+    setProgram((prev) => {
+      const target = phaseIdx + direction;
+      if (target < 0 || target >= prev.phases.length) return prev;
+      const phases = [...prev.phases];
+      [phases[phaseIdx], phases[target]] = [phases[target], phases[phaseIdx]];
+      return { ...prev, phases: phases.map((p, i) => ({ ...p, order: i })) };
+    });
+  }, []);
+
+  /** Swap two days (any phase). Each slot keeps its own week/day numbers; the content moves. */
+  const moveDay = useCallback((from: DaySlot, to: DaySlot) => {
+    if (from.phaseIdx === to.phaseIdx && from.dayIdx === to.dayIdx) return;
+    setProgram((prev) => {
+      const phases = prev.phases.map((p) => ({ ...p, workouts: [...p.workouts] }));
+      const a = phases[from.phaseIdx]?.workouts[from.dayIdx];
+      const b = phases[to.phaseIdx]?.workouts[to.dayIdx];
+      if (!a || !b) return prev;
+      phases[to.phaseIdx].workouts[to.dayIdx] = { ...b, ...dayContent(a) };
+      phases[from.phaseIdx].workouts[from.dayIdx] = { ...a, ...dayContent(b) };
+      return { ...prev, phases };
+    });
+  }, []);
+
+  /** Copy a day's content (workout or rest day) onto another day, replacing it. */
+  const pasteDay = useCallback((source: InternalWorkout, to: DaySlot) => {
+    setProgram((prev) => {
+      const phases = [...prev.phases];
+      const phase = phases[to.phaseIdx];
+      const target = phase?.workouts[to.dayIdx];
+      if (!target) return prev;
+      const workouts = [...phase.workouts];
+      workouts[to.dayIdx] = { ...target, ...dayContent(source) };
+      phases[to.phaseIdx] = { ...phase, workouts };
+      return { ...prev, phases };
+    });
+  }, []);
+
+  /**
+   * Copy one week of a phase onto the next week (replacing what's there). Day/week numbers stay the target's;
+   * generated per-day workout ids are renumbered, saved-workout ids are kept.
+   */
+  const copyWeekToNext = useCallback((phaseIdx: number, weekIdx: number) => {
+    setProgram((prev) => {
+      const phases = [...prev.phases];
+      const phase = { ...phases[phaseIdx] };
+      const workouts = [...phase.workouts];
+      const from = weekIdx * 7;
+      const to = from + 7;
+      if (to + 7 > workouts.length) return prev;
+      for (let d = 0; d < 7; d += 1) {
+        workouts[to + d] = { ...workouts[to + d], ...dayContent(workouts[from + d]) };
+      }
+      phase.workouts = workouts;
+      phases[phaseIdx] = phase;
       return { ...prev, phases };
     });
   }, []);
@@ -771,9 +878,10 @@ export function useProgramEditor({
           template.templateExercises
         )
           ? template.templateExercises.map((exercise, index) => {
-              const exerciseId =
-                exercise.exerciseId || `${template.id}-exercise-${index + 1}`;
-              const fromLibrary = exercises.find((e) => e.id === exerciseId);
+              const exerciseId = exercise.exerciseId || "";
+              const fromLibrary = exerciseId
+                ? exercises.find((e) => e.id === exerciseId)
+                : undefined;
               return {
                 exerciseId,
                 exerciseName: exercise.exerciseName,
@@ -816,18 +924,42 @@ export function useProgramEditor({
         const phase = { ...phases[phaseIdx] };
         const workouts = [...phase.workouts];
         const current = workouts[dayIdx];
+        // The dialog only edits exercises, sets and reps: keep each exercise's rest period and notes (the first
+        // occurrence of an exercise keeps its values; new exercises get the defaults).
+        const previousById = new Map<string, InternalExercise>();
+        for (const ex of current.exercises || []) {
+          if (!previousById.has(ex.exerciseId)) previousById.set(ex.exerciseId, ex);
+        }
         const mapped: InternalExercise[] = (result.exercises || []).map(
-          (ex, idx) => ({
-            exerciseId: ex.id,
-            exerciseName: ex.name,
-            order: idx,
-            sets: ex.sets || 3,
-            repsRange: ex.repsRange || "8-12",
-            restPeriod: "60s",
-            notes: null,
-            musclesInvolved: ex.musclesInvolved || [],
-          })
+          (ex, idx) => {
+            const before = previousById.get(ex.id);
+            return {
+              exerciseId: ex.id,
+              exerciseName: ex.name,
+              order: idx,
+              sets: ex.sets || before?.sets || 3,
+              repsRange: ex.repsRange || before?.repsRange || "8-12",
+              restPeriod: before?.restPeriod || "60s",
+              notes: before?.notes ?? null,
+              musclesInvolved: ex.musclesInvolved?.length ? ex.musclesInvolved : before?.musclesInvolved || [],
+            };
+          }
         );
+
+        // Nothing edited (same name, same exercises in the same order with the same sets and reps): leave the day
+        // exactly as it was, so opening a day and pressing Done never changes the program.
+        const unchanged =
+          (result.workoutName || "New Workout") === (current.workoutName || "New Workout") &&
+          mapped.length === (current.exercises || []).length &&
+          mapped.every((ex, i) => {
+            const was = current.exercises[i];
+            return (
+              was.exerciseId === ex.exerciseId &&
+              (was.sets || 3) === ex.sets &&
+              (was.repsRange || "8-12") === ex.repsRange
+            );
+          });
+        if (unchanged) return prev;
 
         if (result.exercises.length > 0) {
           workouts[dayIdx] = {
@@ -859,7 +991,7 @@ export function useProgramEditor({
   );
 
   const resetProgram = useCallback(() => {
-    setProgram(createDefaultProgram());
+    setProgram(createDefaultProgram(phaseName));
     setExpandedPhases(new Set());
     setSelectedSlot(null);
     setSelectedTemplate(null);
@@ -867,10 +999,11 @@ export function useProgramEditor({
     setPhaseDescriptionDraft("");
     setPhaseMenuOpenId(null);
     setPhasePendingDeleteIdx(null);
+    setRestoredDraftAt(null);
     if (draftKey && typeof window !== "undefined") {
       localStorage.removeItem(draftKey);
     }
-  }, [draftKey]);
+  }, [draftKey, phaseName]);
 
   const resetToLastLoaded = useCallback(() => {
     if (initialProgram == null) return;
@@ -883,30 +1016,18 @@ export function useProgramEditor({
     setPhasePendingDeleteIdx(null);
   }, [initialProgram]);
 
-  // localStorage draft hydration (only when draftKey provided)
-  const draftHydratedRef = useRef(false);
-  useEffect(() => {
-    if (!draftKey || draftHydratedRef.current) return;
-    if (typeof window === "undefined") return;
-    draftHydratedRef.current = true;
-
-    try {
-      const stored = localStorage.getItem(draftKey);
-      if (!stored) return;
-      const draft = JSON.parse(stored) as Partial<ProgramFormData>;
-      setProgram(normalizeInitialProgram(draft));
-    } catch {
-      // ignore corrupt draft
-    }
-  }, [draftKey]);
-
   // Debounced save to localStorage
   useEffect(() => {
     if (!draftKey) return;
     if (typeof window === "undefined") return;
     const timer = setTimeout(() => {
       try {
-        localStorage.setItem(draftKey, JSON.stringify(program));
+        // Only keep a draft once there's something in it; an empty builder leaves no draft behind.
+        if (programHasContent(program)) {
+          localStorage.setItem(draftKey, JSON.stringify({ savedAt: Date.now(), program }));
+        } else {
+          localStorage.removeItem(draftKey);
+        }
       } catch {
         // ignore quota / serialization issues
       }
@@ -931,12 +1052,23 @@ export function useProgramEditor({
     updatePhaseDescription,
     updatePhaseDuration,
 
+    // phase order / copies
+    duplicatePhase,
+    movePhase,
+
     // day ops
+    moveDay,
+    pasteDay,
+    copyWeekToNext,
     setRestDay,
     clearDay,
     dropWorkoutOnDay,
     dropTemplateOnDay,
     applyWorkoutEdit,
+
+    // browser draft (new programs)
+    restoredDraftAt,
+    dismissDraftNotice: () => setRestoredDraftAt(null),
 
     // reset
     resetProgram,
@@ -945,6 +1077,8 @@ export function useProgramEditor({
     // exercise library
     exercises,
     loadingExercises,
+    exercisesError,
+    reloadExercises,
     groupedExercises,
 
     // workout templates

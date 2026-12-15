@@ -6,10 +6,12 @@ import { useMessages } from "@/lib/i18n/LocaleProvider";
 
 export default function NutritionTabs() {
   const pathname = usePathname();
-  const copy = useMessages().nutrition;
+  const t = useMessages();
+  const copy = t.nutrition;
   const tabs = [
     { href: "/nutrition", label: copy.plansTab, active: pathname === "/nutrition" },
     { href: "/nutrition/meals", label: copy.mealsTab, active: pathname.startsWith("/nutrition/meals") },
+    { href: "/nutrition/foods", label: t.nutritionExtra.foodsTab, active: pathname.startsWith("/nutrition/foods") },
   ];
 
   return (

@@ -1,7 +1,23 @@
+import {
+  Timestamp,
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  serverTimestamp,
+  setDoc,
+  writeBatch,
+  type QueryDocumentSnapshot,
+} from "firebase/firestore";
+import { db } from "@/lib/firebase/config";
 import { Meal, MealItem, newId } from "./foods";
+import { MAX_ITEMS_PER_MEAL, MAX_OPTIONS_PER_ITEM, PlanLimitError } from "./planLimits";
+import { createLiveCollection, toIso, useLiveCollection, withoutUndefined, type Author, type LiveSnapshot } from "./liveCollection";
 
-// Browser-only storage, like planStore, until saved meals get a Firestore collection (see /schema-change).
-const MEALS_STORAGE_KEY = "beshaped:saved-meals";
+/**
+ * savedMeals: the coach's meal library. Staff-only. Any coach can use any meal in a plan (it is copied in); only the
+ * author or an admin can change or delete it (Firestore rules enforce it).
+ */
 
 export const MEAL_CATEGORIES = ["breakfast", "lunch", "dinner", "snack"] as const;
 export type MealCategory = (typeof MEAL_CATEGORIES)[number];
@@ -10,9 +26,9 @@ export interface SavedMeal extends Meal {
   category?: MealCategory;
   createdAt: string;
   updatedAt: string;
+  createdBy: string | null;
+  createdByRole: string | null;
 }
-
-const SEEDED_AT = "2026-11-01T08:00:00.000Z";
 
 const grams = (id: string, foodId: string, g: number): MealItem => ({ id, foodId, grams: g, amountMode: "grams", amount: g });
 const pieces = (id: string, foodId: string, count: number, gramsPerPiece: number): MealItem => ({
@@ -23,8 +39,8 @@ const pieces = (id: string, foodId: string, count: number, gramsPerPiece: number
   amount: count,
 });
 
-/** Starter library shown until the coach changes it; afterwards the stored list wins. */
-const SEED_MEALS: SavedMeal[] = ([
+/** Starter meals a coach can add to an empty library in one click (they are then the coach's own). */
+export const STARTER_MEALS: (Meal & { category: MealCategory })[] = [
   {
     id: "seed-oats-eggs",
     name: "Oats & eggs",
@@ -97,65 +113,131 @@ const SEED_MEALS: SavedMeal[] = ([
       pieces("seed-protein-shake-3", "banana", 1, 118),
     ],
   },
-] satisfies Omit<SavedMeal, "createdAt" | "updatedAt">[]).map((meal) => ({ ...meal, createdAt: SEEDED_AT, updatedAt: SEEDED_AT }));
+];
 
-function readAll(): SavedMeal[] {
-  try {
-    const raw = localStorage.getItem(MEALS_STORAGE_KEY);
-    if (raw === null) return SEED_MEALS;
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as SavedMeal[]) : [];
-  } catch {
-    return [];
-  }
+const asArray = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+
+function fromDoc(d: QueryDocumentSnapshot): SavedMeal {
+  const data = d.data({ serverTimestamps: "estimate" });
+  return {
+    id: d.id,
+    name: typeof data.name === "string" ? data.name : "",
+    category: MEAL_CATEGORIES.includes(data.category) ? data.category : undefined,
+    items: asArray<MealItem>(data.items),
+    timing: typeof data.timing === "string" ? data.timing : undefined,
+    note: typeof data.note === "string" ? data.note : undefined,
+    createdAt: toIso(data.createdAt),
+    updatedAt: toIso(data.updatedAt),
+    createdBy: typeof data.createdBy === "string" ? data.createdBy : null,
+    createdByRole: typeof data.createdByRole === "string" ? data.createdByRole : null,
+  };
 }
 
-function writeAll(meals: SavedMeal[]) {
-  localStorage.setItem(MEALS_STORAGE_KEY, JSON.stringify(meals));
-}
+export const mealStore = createLiveCollection<SavedMeal>("savedMeals", fromDoc, (a, b) =>
+  b.updatedAt.localeCompare(a.updatedAt)
+);
 
-export function listSavedMeals(): SavedMeal[] {
-  return readAll().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+export function useSavedMeals(): LiveSnapshot<SavedMeal> {
+  return useLiveCollection(mealStore);
 }
 
 export function getSavedMeal(id: string): SavedMeal | undefined {
-  return readAll().find((m) => m.id === id);
+  return mealStore.getSnapshot().byId.get(id);
 }
 
-export function saveSavedMeal(meal: Meal & { category?: MealCategory }, untitled: string): SavedMeal {
-  const meals = readAll();
-  const now = new Date().toISOString();
-  const existing = meals.find((m) => m.id === meal.id);
-  const saved: SavedMeal = {
-    id: existing?.id ?? meal.id ?? newId(),
+function mealContent(meal: Meal & { category?: MealCategory }, untitled: string) {
+  if (meal.items.length > MAX_ITEMS_PER_MEAL) {
+    throw new PlanLimitError({ kind: "items", mealName: meal.name, count: meal.items.length });
+  }
+  for (const item of meal.items) {
+    const options = 1 + (item.alternatives?.length ?? 0);
+    if (options > MAX_OPTIONS_PER_ITEM) throw new PlanLimitError({ kind: "options", mealName: meal.name, count: options });
+  }
+  return withoutUndefined({
     name: meal.name.trim() || untitled,
     category: meal.category,
     items: meal.items,
-    createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
+    timing: meal.timing?.trim() || undefined,
+    note: meal.note?.trim() || undefined,
+  });
+}
+
+/** Creates the meal (when its id isn't stored yet) or replaces an existing one's content, keeping its author. */
+export async function saveSavedMeal(meal: Meal & { category?: MealCategory }, untitled: string, author: Author): Promise<string> {
+  const content = mealContent(meal, untitled);
+  const existing = meal.id ? getSavedMeal(meal.id) : undefined;
+  if (existing) {
+    await setDoc(doc(db, "savedMeals", existing.id), {
+      ...content,
+      createdBy: existing.createdBy,
+      createdByRole: existing.createdByRole,
+      createdAt: Timestamp.fromDate(new Date(existing.createdAt)),
+      updatedAt: serverTimestamp(),
+    });
+    return existing.id;
+  }
+  const fields = {
+    ...content,
+    createdBy: author.uid,
+    createdByRole: author.role,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
   };
-  writeAll(existing ? meals.map((m) => (m.id === saved.id ? saved : m)) : [saved, ...meals]);
-  return saved;
+  if (meal.id) {
+    await setDoc(doc(db, "savedMeals", meal.id), fields);
+    return meal.id;
+  }
+  return (await addDoc(collection(db, "savedMeals"), fields)).id;
 }
 
-export function deleteSavedMeal(id: string) {
-  writeAll(readAll().filter((m) => m.id !== id));
+export async function deleteSavedMeal(id: string): Promise<void> {
+  await deleteDoc(doc(db, "savedMeals", id));
 }
 
-/** Puts a previously deleted meal back exactly as it was (used by Undo). */
-export function restoreSavedMeal(meal: SavedMeal) {
-  writeAll([meal, ...readAll().filter((m) => m.id !== meal.id)]);
+/** Puts a just-deleted meal back (Undo); only works for its author (see restorePlan). */
+export async function restoreSavedMeal(meal: SavedMeal): Promise<void> {
+  await setDoc(doc(db, "savedMeals", meal.id), {
+    ...mealContent(meal, meal.name),
+    createdBy: meal.createdBy,
+    createdByRole: meal.createdByRole,
+    createdAt: Timestamp.fromDate(new Date(meal.createdAt)),
+    updatedAt: serverTimestamp(),
+  });
 }
 
-export function duplicateSavedMeal(id: string, copySuffix: string, untitled: string): SavedMeal | undefined {
-  const source = getSavedMeal(id);
-  if (!source) return undefined;
-  return saveSavedMeal({ ...copyOfMeal(source), name: `${source.name} (${copySuffix})`, category: source.category }, untitled);
+/** A copy of any meal (also another coach's) in the caller's name. */
+export async function duplicateSavedMeal(source: SavedMeal, copySuffix: string, untitled: string, author: Author): Promise<string> {
+  return saveSavedMeal({ ...copyOfMeal(source), name: `${source.name} (${copySuffix})`, category: source.category }, untitled, author);
+}
+
+/** Adds the starter meals to the library in the caller's name, in one write. */
+export async function addStarterMeals(author: Author): Promise<void> {
+  const batch = writeBatch(db);
+  for (const meal of STARTER_MEALS) {
+    batch.set(doc(collection(db, "savedMeals")), {
+      ...mealContent({ ...copyOfMeal(meal), category: meal.category }, meal.name),
+      createdBy: author.uid,
+      createdByRole: author.role,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  await batch.commit();
 }
 
 /** A detached copy with fresh ids, so a plan's meal and the library meal can change independently. */
 export function copyOfMeal(meal: Meal): Meal {
-  return { id: newId(), name: meal.name, items: meal.items.map((it) => ({ ...it, id: newId() })) };
+  return {
+    id: newId(),
+    name: meal.name,
+    timing: meal.timing,
+    note: meal.note,
+    items: meal.items.map((it) => ({
+      ...it,
+      id: newId(),
+      alternatives: it.alternatives?.map((alt) => ({ ...alt, id: newId() })),
+    })),
+  };
 }
 
 const CATEGORY_WORDS: Record<MealCategory, string[]> = {

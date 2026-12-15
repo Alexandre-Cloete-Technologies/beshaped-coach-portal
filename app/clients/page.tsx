@@ -1,6 +1,6 @@
 "use client";
 
-import { Search, UserPlus, Edit, Trash2, AlertTriangle, Archive, ArchiveRestore } from "lucide-react";
+import { Search, Trash2, AlertTriangle, Archive, ArchiveRestore } from "lucide-react";
 import Sidebar from "../components/Sidebar";
 import AddClientModal from "../components/AddClientModal";
 import AssignProgramModal from "../components/AssignProgramModal";
@@ -9,19 +9,17 @@ import Image from "next/image";
 import { useEffect, useState } from "react";
 import { getDoc } from "firebase/firestore";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
-import { fetchScopedClients, isArchivedClient } from "@/lib/coachScope";
+import { fetchScopedClients, getDocsWhereIn, isArchivedClient } from "@/lib/coachScope";
 import { clientRemovalErrorMessage, deleteClientPermanently, setClientArchived } from "@/lib/clientRemoval";
+import { completedAt, formatLastWorkout } from "@/lib/clientActivity";
+import { initialsOf } from "@/lib/initials";
 import { profilePhotoUrl } from "@/lib/profilePhoto";
 import { setClientProfilePhotoUrl } from "@/lib/clientProfilePhotoCache";
 
 
 
-const statusColors = {
-  Active: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400",
-  Onboarding: "bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400",
-  Inactive: "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400",
-  Archived: "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400",
-};
+/** A client counts as quiet after this many days without a finished workout. */
+const QUIET_AFTER_DAYS = 7;
 
 /** What the confirm dialog is about to do to a client. */
 type RemovalAction = "archive" | "restore" | "delete";
@@ -39,9 +37,11 @@ type ClientListItem = {
   /** Firestore `profilePhoto` URL or `""` for generated avatar */
   photo: string;
   avatarGradient: string;
-  status: keyof typeof statusColors;
   currentProgram: string;
-  avatarInitials?: string;
+  /** Latest finished workout, from the client's workoutLogs. */
+  lastWorkoutAt: Date | null;
+  /** Can't sign in, and hidden from lists unless "Show archived" is on. */
+  archived: boolean;
 };
 
 const TABLE_AVATAR_PX = 36;
@@ -50,23 +50,16 @@ function ClientsTableRowAvatar({
   name,
   photo,
   avatarGradient,
-  avatarInitials,
 }: {
   name: string;
   photo: string;
   avatarGradient: string;
-  avatarInitials?: string;
 }) {
   // The URL that failed to load; a new photo URL gets a fresh attempt.
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const url = photo?.trim() ?? "";
   const show = url.length > 0 && failedUrl !== url;
-  const initials =
-    avatarInitials ||
-    name
-      .split(" ")
-      .map((n) => n[0])
-      .join("");
+  const initials = initialsOf(name);
 
   return (
     <div
@@ -93,6 +86,13 @@ function ClientsTableRowAvatar({
   );
 }
 
+// const engagementConfig = {
+//   "Very High": { dots: 3, color: "bg-emerald-500" },
+//   High: { dots: 3, color: "bg-emerald-500" },
+//   Medium: { dots: 2, color: "bg-amber-500" },
+//   Low: { dots: 1, color: "bg-red-500" },
+// };
+
 export default function ClientsPage() {
   const { uid, role } = useSignedInCoach();
   const [clients, setClients] = useState<ClientListItem[]>([]);
@@ -101,8 +101,6 @@ export default function ClientsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  // Bumped to load again (after an add, save or delete); the load lives in the effect below.
-  const [reloadKey, setReloadKey] = useState(0);
   const [showArchived, setShowArchived] = useState(false);
   const [pending, setPending] = useState<{ action: RemovalAction; id: string; name: string } | null>(null);
   const [working, setWorking] = useState(false);
@@ -110,87 +108,99 @@ export default function ClientsPage() {
   // Permanent delete asks for the client's name to be typed, so a mis-click can't erase anyone.
   const [confirmText, setConfirmText] = useState("");
 
-  // Loads this coach's clients (all for an admin), archived ones included for "Show archived".
-  useEffect(() => {
-    let cancelled = false;
-    const fetchUsers = async () => {
-      try {
-        setLoading(true);
-        // Only this coach's clients (all clients for an admin)
-        const clientDocs = await fetchScopedClients({ uid, role }, { includeArchived: true });
-      
-        const fetchedUsers = await Promise.all(clientDocs.map(async (doc) => {
-          const data = doc.data();
-        
-          // Generate avatar gradient based on user ID
-          const gradients = [
-            "bg-gradient-to-br from-rose-400 to-pink-600",
-            "bg-gradient-to-br from-purple-400 to-purple-600",
-            "bg-gradient-to-br from-emerald-400 to-teal-600",
-            "bg-gradient-to-br from-amber-400 to-orange-600",
-            "bg-gradient-to-br from-blue-400 to-indigo-600",
-          ];
-          const gradientIndex = doc.id.charCodeAt(0) % gradients.length;
-        
-          // Resolve current program name if it's a reference
-          let programName = "No Program";
-          if (data.currentProgram) {
-            if (typeof data.currentProgram === 'string') {
-              programName = data.currentProgram;
-            } else if (typeof data.currentProgram === 'object' && data.currentProgram.path) {
-              // It's a reference
-              try {
-                const programDoc = await getDoc(data.currentProgram);
-                if (programDoc.exists()) {
-                  const programData = programDoc.data() as ProgramDoc;
-                  programName = programData.name || programData.programName || "Unknown Program";
-                }
-              } catch (err) {
-                console.error("Error fetching program name:", err);
-              }
-            }
-          }
-
-          return {
-            id: doc.id,
-            name: data.displayName || data.username || "Unknown User",
-            email: data.email || "No email",
-            photo: profilePhotoUrl(data.profilePhoto),
-            avatarGradient: gradients[gradientIndex],
-            status: isArchivedClient(data) ? ("Archived" as const) : ("Active" as const),
-            currentProgram: programName,
-          } satisfies ClientListItem;
-        }));
-
-        if (cancelled) return;
+  // `loading` starts true for the first load; refreshes after an edit keep the list on screen instead of
+  // flashing the spinner. State is only set in the promise's callbacks, never synchronously in the effect.
+  const fetchUsers = () =>
+    loadClientList()
+      .then((fetchedUsers) => {
         for (const c of fetchedUsers) {
           if (c.photo) setClientProfilePhotoUrl(c.id, c.photo);
         }
         setClients(fetchedUsers);
         setError(null);
-      } catch (err) {
+      })
+      .catch((err) => {
         console.error("Error fetching users:", err);
-        if (!cancelled) setError("Failed to load users from database");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    void fetchUsers();
-    return () => {
-      cancelled = true;
-    };
-  }, [uid, role, reloadKey]);
+        setError("Failed to load users from database");
+      })
+      .finally(() => setLoading(false));
 
-  const archivedCount = clients.filter((c) => c.status === "Archived").length;
+  const loadClientList = async (): Promise<ClientListItem[]> => {
+    // Only this coach's clients (all clients for an admin), archived ones included for "Show archived"
+    const clientDocs = await fetchScopedClients({ uid, role }, { includeArchived: true });
+    // Latest finished workout per client (logs read only for this coach's clients, in chunks of 30)
+    const logDocs = await getDocsWhereIn("workoutLogs", "userId", clientDocs.map((d) => d.id));
+    const lastWorkout = new Map<string, Date>();
+    for (const logDoc of logDocs) {
+      const log = logDoc.data();
+      if (log.status !== "completed" || typeof log.userId !== "string") continue;
+      const at = completedAt(log);
+      const prev = lastWorkout.get(log.userId);
+      if (at && (!prev || at > prev)) lastWorkout.set(log.userId, at);
+    }
+    
+    const fetchedUsers = await Promise.all(clientDocs.map(async (doc) => {
+      const data = doc.data();
+      
+      // Generate avatar gradient based on user ID
+      const gradients = [
+        "bg-gradient-to-br from-rose-400 to-pink-600",
+        "bg-gradient-to-br from-purple-400 to-purple-600",
+        "bg-gradient-to-br from-emerald-400 to-teal-600",
+        "bg-gradient-to-br from-amber-400 to-orange-600",
+        "bg-gradient-to-br from-blue-400 to-indigo-600",
+      ];
+      const gradientIndex = doc.id.charCodeAt(0) % gradients.length;
+      
+      // Resolve current program name if it's a reference
+      let programName = "No Program";
+      if (data.currentProgram) {
+        if (typeof data.currentProgram === 'string') {
+          programName = data.currentProgram;
+        } else if (typeof data.currentProgram === 'object' && data.currentProgram.path) {
+          // It's a reference
+          try {
+            const programDoc = await getDoc(data.currentProgram);
+            if (programDoc.exists()) {
+              const programData = programDoc.data() as ProgramDoc;
+              programName = programData.name || programData.programName || "Unknown Program";
+            }
+          } catch (err) {
+            console.error("Error fetching program name:", err);
+          }
+        }
+      }
+
+      return {
+        id: doc.id,
+        name: data.displayName || data.username || "Unknown User",
+        email: data.email || "No email",
+        photo: profilePhotoUrl(data.profilePhoto),
+        avatarGradient: gradients[gradientIndex],
+        currentProgram: programName,
+        lastWorkoutAt: lastWorkout.get(doc.id) ?? null,
+        archived: isArchivedClient(data),
+      } satisfies ClientListItem;
+    }));
+    return fetchedUsers;
+  };
+
+  useEffect(() => {
+    fetchUsers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch only when the signed-in coach changes
+  }, [uid, role]);
+
+  const archivedCount = clients.filter((c) => c.archived).length;
+  const activeCount = clients.length - archivedCount;
 
   const filteredClients = clients.filter(client => {
-    if (!showArchived && client.status === "Archived") return false;
-    const query = searchQuery.toLowerCase();
-    const name = client.name ? client.name.toString().toLowerCase() : "";
-    const program = client.currentProgram ? client.currentProgram.toString().toLowerCase() : "";
-    
-    return name.includes(query) || program.includes(query);
+    if (client.archived && !showArchived) return false;
+    const query = searchQuery.trim().toLowerCase();
+    return [client.name, client.email, client.currentProgram].some((text) => text.toLowerCase().includes(query));
   });
+
+  // Fixed for the visit, so "N days ago" and the quiet marker don't shift while the coach reads the page.
+  const [now] = useState(() => new Date());
 
   const openAction = (e: React.MouseEvent, action: RemovalAction, client: { id: string; name: string }) => {
     e.preventDefault();
@@ -218,7 +228,7 @@ export default function ClientsPage() {
         const archived = pending.action === "archive";
         await setClientArchived(pending.id, archived);
         setClients((prev) =>
-          prev.map((c) => (c.id === pending.id ? { ...c, status: archived ? "Archived" : "Active" } : c))
+          prev.map((c) => (c.id === pending.id ? { ...c, archived } : c))
         );
       }
       setPending(null);
@@ -238,80 +248,75 @@ export default function ClientsPage() {
       <Sidebar />
 
       {/* Main Content */}
-      <main className="ml-[220px] min-h-screen">
-        <div className="p-8">
+      <main className="lg:ml-[220px] min-h-screen">
+        <div className="p-4 sm:p-6 lg:p-8">
           {/* Header */}
           <div className="mb-6">
             <div className="flex items-start justify-between mb-4">
               <div>
-                <h1 className="text-2xl font-bold text-foreground">Clients</h1>
-                <p className="text-sm text-muted-foreground mt-0.5">
-                  View your active clients.
+                <h1 className="text-3xl font-semibold tracking-tight text-foreground">Clients</h1>
+                <p className="mt-1.5 text-muted-foreground">
+                  {loading ? "Everyone you coach." : `${activeCount} ${activeCount === 1 ? "client" : "clients"}`}
                 </p>
               </div>
             </div>
 
             {/* Search and Actions Bar */}
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-3">
               {/* Search Input */}
-              <div className="flex-1 relative">
+              <div className="relative min-w-[240px] flex-1">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 <input
                   type="text"
-                  placeholder="Search clients..."
+                  placeholder="Search by name, email or program…"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full h-10 pl-10 pr-3 rounded-lg border border-border bg-card text-sm text-card-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent transition-all"
                 />
               </div>
 
-              <label className="flex items-center gap-2 text-sm text-muted-foreground whitespace-nowrap cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={showArchived}
-                  onChange={(e) => setShowArchived(e.target.checked)}
-                  className="h-4 w-4 rounded border-border accent-beshaped-dark-green"
-                />
-                Show archived{archivedCount > 0 ? ` (${archivedCount})` : ""}
-              </label>
-
-              {/* Filter Button */}
-              {/* <button className="h-10 px-4 rounded-lg border border-border bg-card flex items-center gap-2 text-sm font-medium text-card-foreground hover:bg-accent transition-colors">
-                <SlidersHorizontal className="w-4 h-4" />
-                Filter
-              </button> */}
+              {archivedCount > 0 && (
+                <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={showArchived}
+                    onChange={(e) => setShowArchived(e.target.checked)}
+                    className="h-4 w-4 rounded border-border accent-action"
+                  />
+                  Show archived ({archivedCount})
+                </label>
+              )}
 
               <button
                 onClick={() => setAssignModalOpen(true)}
                 className="h-10 px-4 rounded-lg border border-border bg-card text-card-foreground text-sm font-medium flex items-center gap-2 hover:bg-accent transition-colors shadow-sm"
               >
-                <UserPlus className="w-4 h-4" />
-                Assign Program
+                Assign program
               </button>
 
               {/* Add New Client Button */}
               <button 
                 onClick={() => setIsModalOpen(true)}
-                className="h-10 px-4 rounded-lg bg-beshaped-dark-green text-primary-foreground text-sm font-medium flex items-center gap-2 hover:bg-beshaped-green transition-colors shadow-sm"
+                className="h-10 px-4 rounded-lg bg-action text-white text-sm font-medium flex items-center gap-2 hover:bg-action-hover transition-colors shadow-sm"
               >
-                Add New Client
+                Add client
               </button>
             </div>
           </div>
 
           {/* Table */}
-          <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
-            <table className="w-full">
+          <div className="bg-card rounded-xl border border-border shadow-sm overflow-x-auto">
+            <table className="w-full min-w-[640px]">
               <thead>
                 <tr className="border-b border-border bg-muted/30">
                   <th className="text-left py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Client Name
+                    Client
                   </th>
                   <th className="text-left py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Status
+                    Current program
                   </th>
                   <th className="text-left py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Current Program
+                    Last workout
                   </th>
                   <th className="text-right py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     Actions
@@ -334,7 +339,11 @@ export default function ClientsPage() {
                 ) : filteredClients.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
-                      No clients found
+                      {searchQuery.trim()
+                        ? "No clients match your search"
+                        : archivedCount > 0
+                          ? "No active clients. Turn on “Show archived” to see the rest."
+                          : "No clients yet"}
                     </td>
                   </tr>
                 ) : (
@@ -353,11 +362,15 @@ export default function ClientsPage() {
                             name={client.name}
                             photo={client.photo}
                             avatarGradient={client.avatarGradient}
-                            avatarInitials={client.avatarInitials}
                           />
                           <div>
-                            <p className="text-sm font-semibold text-card-foreground">
+                            <p className="flex items-center gap-2 text-sm font-medium text-card-foreground">
                               {client.name}
+                              {client.archived && (
+                                <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                                  Archived
+                                </span>
+                              )}
                             </p>
                             <p className="text-xs text-muted-foreground">
                               {client.email}
@@ -366,49 +379,30 @@ export default function ClientsPage() {
                         </Link>
                       </td>
 
-                      {/* Status */}
+                      {/* Current program */}
                       <td className="py-3 px-4">
-                        <Link href={`/clients/${client.id}`} className="block">
-                          <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium ${
-                              statusColors[client.status as keyof typeof statusColors]
-                            }`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${
-                              client.status === 'Active' ? 'bg-emerald-500' :
-                              client.status === 'Onboarding' ? 'bg-blue-500' :
-                              'bg-gray-400'
-                            }`} />
-                            {client.status}
-                          </span>
+                        <Link href={`/clients/${client.id}`} className="block text-sm text-card-foreground">
+                          {client.currentProgram}
                         </Link>
                       </td>
 
-                      {/* Current Program */}
+                      {/* Last workout (amber after a quiet week) */}
                       <td className="py-3 px-4">
-                        <Link href={`/clients/${client.id}`} className="block">
-                          <div className="max-w-[180px]">
-                            <p className="text-xs font-medium text-card-foreground mb-1">
-                              {client.currentProgram}
-                            </p>
-                          </div>
+                        <Link href={`/clients/${client.id}`} className="flex items-center gap-2 text-sm text-card-foreground">
+                          <span
+                            aria-hidden
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              client.lastWorkoutAt === null || now.getTime() - client.lastWorkoutAt.getTime() >= QUIET_AFTER_DAYS * 86_400_000 ? "bg-amber-500" : "bg-emerald-500"
+                            }`}
+                          />
+                          {formatLastWorkout(client.lastWorkoutAt, now)}
                         </Link>
                       </td>
 
                       {/* Actions */}
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                            }}
-                            className="p-2 rounded-lg text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
-                            title="Edit"
-                          >
-                            <Edit className="w-4 h-4" />
-                          </button>
-                          {client.status === "Archived" ? (
+                          {client.archived ? (
                             <button
                               onClick={(e) => openAction(e, "restore", client)}
                               className="p-2 rounded-lg text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
@@ -455,7 +449,7 @@ export default function ClientsPage() {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onClientAdded={() => {
-          setReloadKey((k) => k + 1); // Refresh the client list
+          fetchUsers(); // Refresh the client list
         }}
       />
 
@@ -463,7 +457,7 @@ export default function ClientsPage() {
         isOpen={assignModalOpen}
         onClose={() => setAssignModalOpen(false)}
         onAssigned={() => {
-          setReloadKey((k) => k + 1); // Refresh client program data after assignment
+          fetchUsers(); // Refresh client program data after assignment
         }}
       />
 
@@ -475,6 +469,9 @@ export default function ClientsPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="client-action-title"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") closeAction();
+            }}
             className="relative bg-card rounded-2xl shadow-2xl border border-border p-6 w-full max-w-md mx-4 animate-in fade-in zoom-in-95 duration-200"
           >
             <div className="flex items-center gap-3 mb-4">
@@ -548,6 +545,7 @@ export default function ClientsPage() {
               <button
                 onClick={closeAction}
                 disabled={working}
+                autoFocus={pending.action !== "delete"}
                 className="px-4 py-2 rounded-lg text-sm font-semibold bg-muted text-muted-foreground hover:bg-accent transition-colors disabled:opacity-50"
               >
                 Cancel
@@ -558,7 +556,7 @@ export default function ClientsPage() {
                 className={`px-4 py-2 rounded-lg text-sm font-semibold text-white transition-colors disabled:opacity-50 ${
                   pending.action === "delete"
                     ? "bg-red-600 hover:bg-red-700"
-                    : "bg-beshaped-dark-green hover:bg-beshaped-green"
+                    : "bg-action hover:bg-action-hover"
                 }`}
               >
                 {pending.action === "delete"
