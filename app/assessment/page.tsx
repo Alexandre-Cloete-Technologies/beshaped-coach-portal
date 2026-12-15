@@ -59,8 +59,14 @@ async function loadLastAssessmentDate(userId: string): Promise<Date | null> {
 export default function AssessmentPage() {
   const { uid, role } = useSignedInCoach();
   const { locale } = useLocale();
-  const copy = useMessages().assessment;
-  const [clients, setClients] = useState<PickerClient[]>([]);
+  const t = useMessages();
+  const copy = t.assessment;
+  const [loadedClients, setClients] = useState<PickerClient[]>([]);
+  // Stand-ins for a missing name or email, in the portal's language.
+  const clients = useMemo(
+    () => loadedClients.map((c) => ({ ...c, name: t.placeholders[c.name] ?? c.name, email: t.placeholders[c.email] ?? c.email })),
+    [loadedClients, t]
+  );
   const [loadingClients, setLoadingClients] = useState(true);
   // Last assessment date, tagged with the client it was looked up for; another client means still loading.
   const [lastAssessment, setLastAssessment] = useState<{ clientId: string; date: Date | null } | null>(null);

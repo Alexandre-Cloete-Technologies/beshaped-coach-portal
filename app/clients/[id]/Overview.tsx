@@ -82,7 +82,7 @@ export default function Overview({
 
   return (
     <div className="grid gap-6 lg:grid-cols-3">
-      <div className="space-y-6 lg:col-span-2">
+      <div className="min-w-0 space-y-6 lg:col-span-2">
         <TrainingPanel client={client} logs={workoutLogs} f={f} onSelectTab={onSelectTab} />
         <ConsistencyPanel logs={workoutLogs} f={f} />
         <RecentWorkoutsPanel logs={workoutLogs} f={f} onSelectTab={onSelectTab} />
@@ -241,12 +241,12 @@ function ConsistencyPanel({ logs, f }: { logs: Logs; f: ClientFormats }) {
       {logs.status === "error" && <LoadError onRetry={logs.reload} />}
       {logs.status === "ready" && (
         <>
-          <ol className="flex h-36 items-end gap-3" aria-label={copy.consistency}>
+          <ol className="flex h-36 items-end gap-1.5 sm:gap-3" aria-label={copy.consistency}>
             {weeks.map((week, i) => {
               const isCurrent = i === weeks.length - 1;
               const label = copy.weekBar(f.date(week.start), week.completed, week.skipped);
               return (
-                <li key={week.start.getTime()} className="flex h-full flex-1 flex-col items-center justify-end gap-1.5" title={label} aria-label={label}>
+                <li key={week.start.getTime()} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5" title={label} aria-label={label}>
                   <span className="text-xs tabular-nums text-muted-foreground">{week.completed || ""}</span>
                   <div className="flex w-full max-w-10 flex-1 flex-col justify-end">
                     {week.skipped > 0 && (
@@ -268,7 +268,7 @@ function ConsistencyPanel({ logs, f }: { logs: Logs; f: ClientFormats }) {
                     {/* An empty week still shows a baseline, so the row reads as a chart. */}
                     {!week.completed && !week.skipped && <div className="h-1 w-full rounded-full bg-muted" />}
                   </div>
-                  <span className={cn("whitespace-nowrap text-[11px]", isCurrent ? "font-medium text-foreground" : "text-muted-foreground")}>
+                  <span className={cn("text-center text-[11px] leading-tight sm:whitespace-nowrap", isCurrent ? "font-medium text-foreground" : "text-muted-foreground")}>
                     {isCurrent ? copy.thisWeek : f.date(week.start)}
                   </span>
                 </li>

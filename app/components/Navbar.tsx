@@ -24,7 +24,7 @@ export default function Navbar() {
       <div className="flex h-14 min-h-14 items-center justify-between gap-4 px-4 md:px-6">
         <Link href="/" className="flex shrink-0 items-center gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-neutral-900">
-            <Image src="/logotwo.png" alt="Company logo" width={36} height={36} className="h-auto w-full object-contain" />
+            <Image src="/logotwo.png" alt={t.login.logoAlt} width={36} height={36} className="h-auto w-full object-contain" />
           </div>
           <div className="hidden sm:block">
             <p className="whitespace-nowrap text-[15px] font-semibold leading-tight tracking-tight text-sidebar-foreground">

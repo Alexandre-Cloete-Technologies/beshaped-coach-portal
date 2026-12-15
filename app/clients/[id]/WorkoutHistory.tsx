@@ -241,7 +241,7 @@ export default function WorkoutHistory({ workoutLogs }: { workoutLogs: Logs }) {
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-lg font-semibold capitalize text-foreground">{title}</h2>
           <div className="flex items-center gap-2">
-            <div className="flex rounded-lg border border-border bg-muted/50 p-0.5" role="radiogroup" aria-label={copy.period}>
+            <div className="flex shrink-0 rounded-lg border border-border bg-muted/50 p-0.5" role="radiogroup" aria-label={copy.period}>
               {(["day", "week", "month"] as const).map((p) => (
                 <button
                   key={p}
@@ -262,7 +262,7 @@ export default function WorkoutHistory({ workoutLogs }: { workoutLogs: Logs }) {
                 </button>
               ))}
             </div>
-            <div className="relative">
+            <div className="relative min-w-0 flex-1 sm:flex-none">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="search"
@@ -270,7 +270,7 @@ export default function WorkoutHistory({ workoutLogs }: { workoutLogs: Logs }) {
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={copy.searchWorkouts}
                 aria-label={copy.searchWorkouts}
-                className="h-8 w-64 rounded-lg border border-border bg-card pl-8 pr-7 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring [&::-webkit-search-cancel-button]:hidden"
+                className="h-8 w-full rounded-lg border border-border sm:w-64 bg-card pl-8 pr-7 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring [&::-webkit-search-cancel-button]:hidden"
               />
               {search && (
                 <button

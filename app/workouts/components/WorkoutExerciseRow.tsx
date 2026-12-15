@@ -44,6 +44,7 @@ export default function WorkoutExerciseRow({
 }) {
   const [armed, setArmed] = useState(false);
   const copy = useMessages().workouts;
+  const equipment = useMessages().equipment;
   const sets = exercise.sets ?? "";
   const reps = exercise.repsRange ?? "";
 
@@ -102,7 +103,7 @@ export default function WorkoutExerciseRow({
           </div>
           {!exercise.missing && (
             <p className="truncate text-xs text-muted-foreground">
-              {copy.groups[exercise.muscleGroup] ?? exercise.muscleGroup} · {exercise.equipment}
+              {copy.groups[exercise.muscleGroup] ?? exercise.muscleGroup} · {equipment[exercise.equipment] ?? exercise.equipment}
             </p>
           )}
         </div>

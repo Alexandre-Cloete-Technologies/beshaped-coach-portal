@@ -14,7 +14,7 @@ function Brand() {
   return (
     <div className="flex items-center gap-3">
       <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-900">
-        <Image src={"/logotwo.png"} alt="Company Logo" width={40} height={50} className="h-auto w-full object-contain" />
+        <Image src={"/logotwo.png"} alt={t.login.logoAlt} width={40} height={50} className="h-auto w-full object-contain" />
       </div>
       <div className="min-w-0">
         <p className="whitespace-nowrap text-[15px] font-semibold leading-tight tracking-tight text-sidebar-foreground">

@@ -26,7 +26,7 @@ function programFrom(id: string, data: Record<string, unknown> | undefined): Pro
   const access = data?.accessType;
   return {
     id,
-    name: (typeof data?.name === "string" && data.name) || "Untitled program",
+    name: (typeof data?.name === "string" && data.name) || "Untitled Program",
     accessType: access === "paid" || access === "assigned" ? access : "free",
     weeks: Number(data?.totalDuration) || phases * 4 || 0,
   };
@@ -181,12 +181,12 @@ export default function ClientPrograms({
               value={selectedId}
               onChange={(e) => setSelectedId(e.target.value)}
               aria-label={copy.chooseProgram}
-              className="h-9 min-w-52 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+              className="h-9 min-w-0 flex-1 rounded-lg sm:min-w-52 sm:flex-none border border-border bg-card px-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
             >
               <option value="">{copy.chooseProgram}</option>
               {toAdd.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
+                  {t.placeholders[p.name] ?? p.name}
                 </option>
               ))}
             </select>
@@ -197,6 +197,7 @@ export default function ClientPrograms({
           </>
         )
       }
+      wideAction
       bodyClassName="px-0 pb-2 pt-3"
     >
       {state.status === "loading" && (
@@ -229,7 +230,7 @@ export default function ClientPrograms({
                 <div className="flex items-center gap-4">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <p className="truncate font-medium text-foreground">{program.name}</p>
+                      <p className="truncate font-medium text-foreground">{t.placeholders[program.name] ?? program.name}</p>
                       {isCurrent && <Badge tone="success">{copy.current}</Badge>}
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground">
@@ -248,7 +249,7 @@ export default function ClientPrograms({
                       </div>
                     </div>
                   )}
-                  <div className="flex w-44 shrink-0 items-center justify-end gap-1">
+                  <div className="flex shrink-0 items-center justify-end sm:w-44 gap-1">
                     {!isCurrent && (
                       <Button variant="outline" size="sm" onClick={() => void makeCurrent(program)} disabled={busyId !== null}>
                         {busyId === program.id && !confirming && <Loader2 className="animate-spin" />}

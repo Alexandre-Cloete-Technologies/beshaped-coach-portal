@@ -12,6 +12,7 @@ import { requireServerResult } from "@/lib/firebase/serverResult";
 import { MUSCLE_GROUP_ORDER, exerciseGroupFromDoc } from "@/lib/exerciseConstants";
 
 import { useToast } from "@/lib/toast";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 interface Exercise {
   id: string;
   name: string;
@@ -36,6 +37,12 @@ function getDisplayGroup(ex: Exercise): string {
 
 export default function ExercisesPage() {
   const toast = useToast();
+  const t = useMessages();
+  const copy = t.exercisesPage;
+  const groupLabels = t.workouts.groups;
+  const equipmentLabels = t.equipment;
+  const groupLabel = (group: string) => groupLabels[group] ?? group;
+  const nameOf = (exercise: Exercise) => t.placeholders[exercise.name] ?? exercise.name;
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [loading, setLoading] = useState(true);
   // A failed load shows an error with Retry, never placeholder exercises.
@@ -111,7 +118,10 @@ export default function ExercisesPage() {
         (ex) =>
           ex.name.toLowerCase().includes(q) ||
           ex.muscleGroup.toLowerCase().includes(q) ||
-          ex.equipment.toLowerCase().includes(q)
+          ex.equipment.toLowerCase().includes(q) ||
+          // The words on screen too, when the portal is in Afrikaans
+          (groupLabels[ex.muscleGroup] ?? "").toLowerCase().includes(q) ||
+          (equipmentLabels[ex.equipment] ?? "").toLowerCase().includes(q)
       );
     }
 
@@ -121,7 +131,7 @@ export default function ExercisesPage() {
     });
 
     return groups;
-  }, [exercises, searchQuery, selectedCategories]);
+  }, [exercises, searchQuery, selectedCategories, groupLabels, equipmentLabels]);
 
   const toggleCategory = (cat: string) => {
     setSelectedCategories((prev) => {
@@ -157,7 +167,7 @@ export default function ExercisesPage() {
       closeDeleteModal();
     } catch (error) {
       console.error("Error deleting exercise:", error);
-      toast.error("Failed to delete exercise. Please try again.");
+      toast.error(copy.deleteFailed);
     } finally {
       setDeleting(false);
     }
@@ -191,12 +201,12 @@ export default function ExercisesPage() {
       <main className="lg:ml-[220px] min-h-screen">
         <div className="p-4 sm:p-6 lg:p-8">
           <PageHeader
-            title="Exercises"
-            description={`${totalExercises} exercises in your library`}
+            title={copy.title}
+            description={copy.count(totalExercises)}
             actions={
               <Link href="/exercises/new" className={buttonVariants()}>
                 <Plus />
-                Add exercise
+                {copy.add}
               </Link>
             }
           />
@@ -212,19 +222,19 @@ export default function ExercisesPage() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full pl-10 pr-4 py-2.5 bg-muted border-none rounded-lg text-sm text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-ring focus:outline-none"
-                  placeholder="Search exercises by name, muscle, or equipment..."
+                  placeholder={copy.searchPlaceholder}
                 />
               </div>
             </div>
             <div
               className="mt-3 flex flex-wrap gap-1"
               role="group"
-              aria-label="Filter by muscle group"
+              aria-label={copy.filterLabel}
             >
               {/* Same filter buttons as the workout builder's library: dark green when on, no counts. */}
-              {[{ key: "all", label: "All", active: selectedCategories.size === 0 }, ...muscleGroupOrder.map((cat) => ({
+              {[{ key: "all", label: copy.all, active: selectedCategories.size === 0 }, ...muscleGroupOrder.map((cat) => ({
                 key: cat,
-                label: cat,
+                label: groupLabel(cat),
                 active: selectedCategories.has(cat),
               }))].map((chip) => (
                 <button
@@ -248,10 +258,10 @@ export default function ExercisesPage() {
           {hasActiveFilters && (
             <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
               <span>
-                Found {filteredTotal} exercise{filteredTotal !== 1 ? "s" : ""}
-                {searchQuery.trim() ? ` matching "${searchQuery}"` : ""}
+                {copy.found(filteredTotal)}
+                {searchQuery.trim() ? copy.foundMatching(searchQuery) : ""}
                 {selectedCategories.size > 0
-                  ? `${searchQuery.trim() ? " · " : " "}in ${Array.from(selectedCategories).join(", ")}`
+                  ? `${searchQuery.trim() ? " · " : " "}${copy.foundIn(Array.from(selectedCategories, groupLabel).join(", "))}`
                   : ""}
               </span>
               <button
@@ -262,7 +272,7 @@ export default function ExercisesPage() {
                 }}
                 className="text-primary hover:underline"
               >
-                Clear filters
+                {copy.clearFilters}
               </button>
             </div>
           )}
@@ -270,48 +280,48 @@ export default function ExercisesPage() {
           {/* Grouped Exercises */}
           {loading ? (
             <div className="text-center py-12 text-muted-foreground">
-              Loading exercises...
+              {copy.loading}
             </div>
           ) : loadError ? (
             <div role="alert" className="rounded-xl border border-border bg-card p-8 text-center">
-              <p className="text-sm font-medium text-card-foreground">Couldn&apos;t load the exercise library.</p>
-              <p className="mt-1 text-sm text-muted-foreground">Check your connection and try again.</p>
+              <p className="text-sm font-medium text-card-foreground">{copy.loadFailed}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{t.common.checkConnection}</p>
               <button
                 type="button"
                 onClick={() => setReloadKey((k) => k + 1)}
                 className="mt-4 h-9 px-4 rounded-lg bg-action text-white text-sm font-medium hover:bg-action-hover transition-colors"
               >
-                Try again
+                {t.common.tryAgain}
               </button>
             </div>
           ) : exercises.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-card p-8 text-center">
-              <p className="text-sm font-medium text-card-foreground">No exercises yet</p>
+              <p className="text-sm font-medium text-card-foreground">{copy.noneYet}</p>
               <p className="mt-1 text-sm text-muted-foreground">
-                Add your first exercise to start building workouts and programs.
+                {copy.noneYetHint}
               </p>
               <Link href="/exercises/new" className={buttonVariants({ className: "mt-4" })}>
                 <Plus />
-                Add exercise
+                {copy.add}
               </Link>
             </div>
           ) : (
             filteredTotal > 0 && (
-              <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
+              <div className="bg-card rounded-xl border border-border shadow-sm overflow-x-auto">
                 <table className="w-full">
                   <thead>
                     <tr className="border-b border-border bg-muted/30">
                       <th className="text-left py-3 px-4 text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        Exercise
+                        {copy.exercise}
                       </th>
                       <th className="text-left py-3 px-4 text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        Muscle group
+                        {copy.muscleGroup}
                       </th>
                       <th className="text-left py-3 px-4 text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        Equipment
+                        {copy.equipment}
                       </th>
                       <th className="text-right py-3 px-4 text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        Actions
+                        {t.common.actions}
                       </th>
                     </tr>
                   </thead>
@@ -321,6 +331,7 @@ export default function ExercisesPage() {
                       const group = getDisplayGroup(exercise);
                       const muscles = (exercise.musclesInvolved ?? [])
                         .filter((m) => m.toLowerCase() !== group.toLowerCase())
+                        .map((m) => t.muscles[m] ?? m)
                         .join(", ");
                       return (
                         <tr
@@ -330,7 +341,7 @@ export default function ExercisesPage() {
                           <td className="py-3 px-4">
                             <Link href={`/exercises/${exercise.id}`} className="block">
                               <div className="min-w-0">
-                                <p className="text-sm font-medium text-card-foreground truncate">{exercise.name}</p>
+                                <p className="text-sm font-medium text-card-foreground truncate">{nameOf(exercise)}</p>
                                 {muscles && <p className="text-xs text-muted-foreground truncate">{muscles}</p>}
                               </div>
                             </Link>
@@ -338,13 +349,13 @@ export default function ExercisesPage() {
                           <td className="py-3 px-4">
                             <Link href={`/exercises/${exercise.id}`} className="block">
                               <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-muted text-foreground">
-                                {group}
+                                {groupLabel(group)}
                               </span>
                             </Link>
                           </td>
                           <td className="py-3 px-4">
                             <Link href={`/exercises/${exercise.id}`} className="block text-sm text-card-foreground">
-                              {exercise.equipment}
+                              {equipmentLabels[exercise.equipment] ?? exercise.equipment}
                             </Link>
                           </td>
                           <td className="py-3 px-4 text-right">
@@ -352,8 +363,8 @@ export default function ExercisesPage() {
                               <Link
                                 href={`/exercises/${exercise.id}`}
                                 className="p-2 rounded-lg text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
-                                title="Edit"
-                                aria-label={`Edit ${exercise.name}`}
+                                title={t.common.edit}
+                                aria-label={t.common.editLabel(nameOf(exercise))}
                               >
                                 <Edit className="w-4 h-4" />
                               </Link>
@@ -361,8 +372,8 @@ export default function ExercisesPage() {
                                 type="button"
                                 onClick={() => openDeleteModal(exercise)}
                                 className="p-2 rounded-lg text-muted-foreground hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 transition-colors"
-                                title="Delete"
-                                aria-label={`Delete ${exercise.name}`}
+                                title={t.common.delete}
+                                aria-label={t.common.deleteLabel(nameOf(exercise))}
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
@@ -382,12 +393,10 @@ export default function ExercisesPage() {
             <div className="text-center py-12">
               <p className="text-muted-foreground mb-2">
                 {searchQuery.trim() && selectedCategories.size > 0
-                  ? `No exercises match your search and selected muscle groups.`
+                  ? copy.noMatchBoth
                   : searchQuery.trim()
-                    ? `No exercises found matching "${searchQuery}".`
-                    : selectedCategories.size > 0
-                      ? `No exercises in ${Array.from(selectedCategories).join(", ")}.`
-                      : "No exercises match the current filters."}
+                    ? copy.noMatchSearch(searchQuery)
+                    : copy.noMatchGroups(Array.from(selectedCategories, groupLabel).join(", "))}
               </p>
               <button
                 type="button"
@@ -397,7 +406,7 @@ export default function ExercisesPage() {
                 }}
                 className="text-primary hover:underline text-sm"
               >
-                Clear filters
+                {copy.clearFilters}
               </button>
             </div>
           )}
@@ -409,16 +418,16 @@ export default function ExercisesPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
           <div className="bg-card rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-border">
             <div className="px-6 py-5 border-b border-border">
-              <h2 className="text-lg font-semibold text-card-foreground">Delete Exercise</h2>
+              <h2 className="text-lg font-semibold text-card-foreground">{copy.deleteTitle}</h2>
               <p className="text-sm text-muted-foreground mt-1">
-                Are you sure you want to delete{" "}
+                {t.common.deleteConfirmBefore}
                 <span className="font-medium text-card-foreground">
-                  &ldquo;{deletingExercise.name}&rdquo;
+                  &ldquo;{nameOf(deletingExercise)}&rdquo;
                 </span>
-                ?
+                {t.common.deleteConfirmAfter}
               </p>
               <p className="text-xs text-muted-foreground mt-2">
-                This action cannot be undone.
+                {t.common.cannotUndo}
               </p>
             </div>
             <div className="flex items-center justify-end gap-3 px-6 py-4 bg-muted/20">
@@ -428,7 +437,7 @@ export default function ExercisesPage() {
                 disabled={deleting}
                 className="h-10 px-4 rounded-lg border border-border bg-card text-xs text-card-foreground font-medium hover:bg-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Cancel
+                {t.common.cancel}
               </button>
               <button
                 type="button"
@@ -436,7 +445,7 @@ export default function ExercisesPage() {
                 disabled={deleting}
                 className="h-10 px-5 rounded-lg bg-red-600 text-white text-xs font-medium hover:bg-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {deleting ? "Deleting..." : "Delete Exercise"}
+                {deleting ? t.common.deleting : copy.deleteTitle}
               </button>
             </div>
           </div>

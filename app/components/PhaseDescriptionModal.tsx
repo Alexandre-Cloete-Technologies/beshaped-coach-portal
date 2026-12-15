@@ -7,13 +7,13 @@ interface PhaseDescriptionModalProps {
   isOpen: boolean;
   onClose: () => void;
   title: string;
-  subtitle?: string;
+  subtitle: string;
   value: string;
   onChange: (value: string) => void;
   onSave: () => void;
-  placeholder?: string;
-  cancelLabel?: string;
-  doneLabel?: string;
+  placeholder: string;
+  cancelLabel: string;
+  doneLabel: string;
 }
 
 /** Notes for one phase of a program. "Done" applies them to the program (it's saved with the program). */
@@ -21,13 +21,13 @@ export default function PhaseDescriptionModal({
   isOpen,
   onClose,
   title,
-  subtitle = "The focus and goals of this phase.",
+  subtitle,
   value,
   onChange,
   onSave,
-  placeholder = "e.g. Build a strength base: 3 full-body sessions a week, moderate weights.",
-  cancelLabel = "Cancel",
-  doneLabel = "Done",
+  placeholder,
+  cancelLabel,
+  doneLabel,
 }: PhaseDescriptionModalProps) {
   useEffect(() => {
     if (!isOpen) return;

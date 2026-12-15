@@ -105,6 +105,7 @@ export function useWorkoutEditor({
 }: UseWorkoutEditorOptions = {}) {
   const toast = useToast();
   const copy = useMessages().workouts;
+  const equipmentLabels = useMessages().equipment;
   const router = useRouter();
   const { uid, role } = useSignedInCoach();
   const isEditing = Boolean(existingWorkoutId);
@@ -207,10 +208,13 @@ export function useWorkoutEditor({
       return (
         ex.name.toLowerCase().includes(q) ||
         ex.muscleGroup.toLowerCase().includes(q) ||
-        ex.equipment.toLowerCase().includes(q)
+        ex.equipment.toLowerCase().includes(q) ||
+        // The words on screen too, when the portal is in Afrikaans
+        (copy.groups[ex.muscleGroup] ?? "").toLowerCase().includes(q) ||
+        (equipmentLabels[ex.equipment] ?? "").toLowerCase().includes(q)
       );
     });
-  }, [library, searchQuery, selectedCategories]);
+  }, [library, searchQuery, selectedCategories, copy, equipmentLabels]);
 
   const libraryCategoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
