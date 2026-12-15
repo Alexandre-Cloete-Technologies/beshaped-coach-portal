@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
-import { Apple, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Apple, Download, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
 import PageHeader from "../components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import CustomFoodDialog from "./components/CustomFoodDialog";
 import NutritionDataGate from "./components/NutritionDataGate";
 import { type Food, foodName, formatGrams, formatKcal } from "./lib/foods";
 import { canEditFood, foodStore, setFoodArchived, useFoods } from "./lib/foodItems";
+import { countMissingSystemFoods, loadSystemFoods } from "./lib/systemFoods";
 
 /**
  * The Foods tab: every food in the system. Coach foods (added by any coach) come first, then the shared system
@@ -59,6 +60,21 @@ function FoodsLibraryContent({ foods }: { foods: Food[] }) {
   );
   const coachCount = active.filter((f) => f.source === "coach").length;
   const systemCount = active.length - coachCount;
+
+  // Only an admin may add built-in foods, so only admins see the notice and button.
+  const missingSystemFoods = author.role === "admin" ? countMissingSystemFoods(foods) : 0;
+  const [loadingList, setLoadingList] = useState(false);
+  const handleLoadList = async () => {
+    setLoadingList(true);
+    try {
+      showToast({ message: data.systemFoodsLoaded(await loadSystemFoods(author)) });
+    } catch (error) {
+      console.error("Error loading the built-in food list:", error);
+      showToast({ message: data.systemFoodsFailed });
+    } finally {
+      setLoadingList(false);
+    }
+  };
 
   const setArchived = async (food: Food, archived: boolean) => {
     try {
@@ -144,6 +160,15 @@ function FoodsLibraryContent({ foods }: { foods: Food[] }) {
         )}
 
         <h2 className="mb-3 text-lg font-semibold text-card-foreground">{extra.builtInFoods(systemCount)}</h2>
+        {(missingSystemFoods > 0 || loadingList) && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-4 shadow-sm">
+            <p className="text-sm text-muted-foreground">{data.systemFoodsMissing(missingSystemFoods)}</p>
+            <Button onClick={() => void handleLoadList()} disabled={loadingList}>
+              <Download />
+              {loadingList ? data.loadingSystemFoods : data.loadSystemFoods}
+            </Button>
+          </div>
+        )}
         <FoodTable
           foods={systemFoods}
           emptyText={systemCount === 0 ? data.noSystemFoods : copy.noFoodsMatch(query)}
