@@ -1,16 +1,16 @@
 "use client";
 
-import { Search, Trash2, AlertTriangle } from "lucide-react";
+import { Search, Trash2, AlertTriangle, Archive, ArchiveRestore } from "lucide-react";
 import Sidebar from "../components/Sidebar";
 import AddClientModal from "../components/AddClientModal";
 import AssignProgramModal from "../components/AssignProgramModal";
 import Link from "next/link";
 import Image from "next/image";
 import { useEffect, useMemo, useState } from "react";
-import { collection, getDocs, getDoc, doc, deleteDoc, query, where } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { getDoc } from "firebase/firestore";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
-import { fetchScopedClients, getDocsWhereIn } from "@/lib/coachScope";
+import { fetchScopedClients, getDocsWhereIn, isArchivedClient } from "@/lib/coachScope";
+import { clientRemovalErrorMessage, deleteClientPermanently, setClientArchived } from "@/lib/clientRemoval";
 import { completedAt, formatLastWorkout } from "@/lib/clientActivity";
 import { initialsOf } from "@/lib/initials";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
@@ -21,6 +21,9 @@ import { setClientProfilePhotoUrl } from "@/lib/clientProfilePhotoCache";
 
 /** A client counts as quiet after this many days without a finished workout. */
 const QUIET_AFTER_DAYS = 7;
+
+/** What the confirm dialog is about to do to a client. */
+type RemovalAction = "archive" | "restore" | "delete";
 
 /** Fields read from a `programs` document when resolving `currentProgram` */
 type ProgramDoc = {
@@ -38,9 +41,23 @@ type ClientListItem = {
   currentProgram: string;
   /** Latest finished workout, from the client's workoutLogs. */
   lastWorkoutAt: Date | null;
+  /** Can't sign in, and hidden from lists unless "Show archived" is on. */
+  archived: boolean;
 };
 
 const TABLE_AVATAR_PX = 36;
+
+/** A sentence with the client's name in bold where the text says `{name}`. */
+function withName(text: string, name: string) {
+  const [before, after = ""] = text.split("{name}");
+  return (
+    <>
+      {before}
+      <span className="font-semibold text-card-foreground">{name}</span>
+      {after}
+    </>
+  );
+}
 
 function ClientsTableRowAvatar({
   name,
@@ -101,9 +118,12 @@ export default function ClientsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [clientToDelete, setClientToDelete] = useState<{ id: string; name: string } | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [pending, setPending] = useState<{ action: RemovalAction; id: string; name: string } | null>(null);
+  const [working, setWorking] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  // Permanent delete asks for the client's name to be typed, so a mis-click can't erase anyone.
+  const [confirmText, setConfirmText] = useState("");
 
   // `loading` starts true for the first load; refreshes after an edit keep the list on screen instead of
   // flashing the spinner. State is only set in the promise's callbacks, never synchronously in the effect.
@@ -123,8 +143,8 @@ export default function ClientsPage() {
       .finally(() => setLoading(false));
 
   const loadClientList = async (): Promise<ClientListItem[]> => {
-    // Only this coach's clients (all clients for an admin)
-    const clientDocs = await fetchScopedClients({ uid, role });
+    // Only this coach's clients (all clients for an admin), archived ones included for "Show archived"
+    const clientDocs = await fetchScopedClients({ uid, role }, { includeArchived: true });
     // Latest finished workout per client (logs read only for this coach's clients, in chunks of 30)
     const logDocs = await getDocsWhereIn("workoutLogs", "userId", clientDocs.map((d) => d.id));
     const lastWorkout = new Map<string, Date>();
@@ -176,6 +196,7 @@ export default function ClientsPage() {
         avatarGradient: gradients[gradientIndex],
         currentProgram: programName,
         lastWorkoutAt: lastWorkout.get(doc.id) ?? null,
+        archived: isArchivedClient(data),
       } satisfies ClientListItem;
     }));
     return fetchedUsers;
@@ -198,7 +219,11 @@ export default function ClientsPage() {
     [loadedClients, t]
   );
 
+  const archivedCount = clients.filter((c) => c.archived).length;
+  const activeCount = clients.length - archivedCount;
+
   const filteredClients = clients.filter(client => {
+    if (client.archived && !showArchived) return false;
     const query = searchQuery.trim().toLowerCase();
     return [client.name, client.email, client.currentProgram].some((text) => text.toLowerCase().includes(query));
   });
@@ -206,38 +231,45 @@ export default function ClientsPage() {
   // Fixed for the visit, so "N days ago" and the quiet marker don't shift while the coach reads the page.
   const [now] = useState(() => new Date());
 
-  const handleDeleteClick = (e: React.MouseEvent, client: { id: string; name: string }) => {
+  const openAction = (e: React.MouseEvent, action: RemovalAction, client: { id: string; name: string }) => {
     e.preventDefault();
     e.stopPropagation();
-    setClientToDelete(client);
-    setDeleteModalOpen(true);
+    setPending({ action, id: client.id, name: client.name });
+    setActionError(null);
+    setConfirmText("");
   };
 
-  const confirmDelete = async () => {
-    if (!clientToDelete) return;
+  const closeAction = () => {
+    if (working) return;
+    setPending(null);
+    setActionError(null);
+  };
+
+  const confirmAction = async () => {
+    if (!pending) return;
     try {
-      setDeleting(true);
-      const userRef = doc(db, "users", clientToDelete.id);
-
-      // Delete userPrograms entries for this user
-      const userProgramsQuery = query(
-        collection(db, "userPrograms"),
-        where("userId", "==", clientToDelete.id)
-      );
-      const userProgramsSnapshot = await getDocs(userProgramsQuery);
-      await Promise.all(userProgramsSnapshot.docs.map((d) => deleteDoc(d.ref)));
-
-      // Delete the user document
-      await deleteDoc(userRef);
-      setClients((prev) => prev.filter((c) => c.id !== clientToDelete.id));
-      setDeleteModalOpen(false);
-      setClientToDelete(null);
+      setWorking(true);
+      setActionError(null);
+      if (pending.action === "delete") {
+        await deleteClientPermanently(pending.id);
+        setClients((prev) => prev.filter((c) => c.id !== pending.id));
+      } else {
+        const archived = pending.action === "archive";
+        await setClientArchived(pending.id, archived);
+        setClients((prev) =>
+          prev.map((c) => (c.id === pending.id ? { ...c, archived } : c))
+        );
+      }
+      setPending(null);
     } catch (err) {
-      console.error("Error deleting client:", err);
+      console.error(`Client ${pending.action} failed for ${pending.id}:`, err);
+      setActionError(clientRemovalErrorMessage(err, copy.removalErrors));
     } finally {
-      setDeleting(false);
+      setWorking(false);
     }
   };
+
+  const nameConfirmed = pending != null && confirmText.trim() === pending.name.trim();
 
   return (
     <div className="min-h-screen bg-background">
@@ -253,7 +285,7 @@ export default function ClientsPage() {
               <div>
                 <h1 className="text-3xl font-semibold tracking-tight text-foreground">{copy.title}</h1>
                 <p className="mt-1.5 text-muted-foreground">
-                  {loading ? copy.subtitle : copy.count(clients.length)}
+                  {loading ? copy.subtitle : copy.count(activeCount)}
                 </p>
               </div>
             </div>
@@ -272,11 +304,17 @@ export default function ClientsPage() {
                 />
               </div>
 
-              {/* Filter Button */}
-              {/* <button className="h-10 px-4 rounded-lg border border-border bg-card flex items-center gap-2 text-sm font-medium text-card-foreground hover:bg-accent transition-colors">
-                <SlidersHorizontal className="w-4 h-4" />
-                Filter
-              </button> */}
+              {archivedCount > 0 && (
+                <label className="flex cursor-pointer select-none items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={showArchived}
+                    onChange={(e) => setShowArchived(e.target.checked)}
+                    className="h-4 w-4 rounded border-border accent-action"
+                  />
+                  {copy.showArchived(archivedCount)}
+                </label>
+              )}
 
               <button
                 onClick={() => setAssignModalOpen(true)}
@@ -330,7 +368,11 @@ export default function ClientsPage() {
                 ) : filteredClients.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
-                      {searchQuery.trim() ? copy.noMatch : t.common.noClientsYet}
+                      {searchQuery.trim()
+                        ? copy.noMatch
+                        : archivedCount > 0
+                          ? copy.noActive
+                          : t.common.noClientsYet}
                     </td>
                   </tr>
                 ) : (
@@ -351,8 +393,13 @@ export default function ClientsPage() {
                             avatarGradient={client.avatarGradient}
                           />
                           <div>
-                            <p className="text-sm font-medium text-card-foreground">
+                            <p className="flex items-center gap-2 text-sm font-medium text-card-foreground">
                               {client.name}
+                              {client.archived && (
+                                <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                                  {t.clientDetail.archived}
+                                </span>
+                              )}
                             </p>
                             <p className="text-xs text-muted-foreground">
                               {client.email}
@@ -384,14 +431,35 @@ export default function ClientsPage() {
                       {/* Actions */}
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={(e) => handleDeleteClick(e, { id: client.id, name: client.name })}
-                            className="p-2 rounded-lg text-muted-foreground hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 transition-colors"
-                            title={t.common.delete}
-                            aria-label={t.common.deleteLabel(client.name)}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {client.archived ? (
+                            <button
+                              onClick={(e) => openAction(e, "restore", client)}
+                              className="p-2 rounded-lg text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
+                              title={copy.restoreTitle}
+                              aria-label={copy.restoreLabel(client.name)}
+                            >
+                              <ArchiveRestore className="w-4 h-4" />
+                            </button>
+                          ) : (
+                            <button
+                              onClick={(e) => openAction(e, "archive", client)}
+                              className="p-2 rounded-lg text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
+                              title={copy.archiveTitle}
+                              aria-label={copy.archiveLabel(client.name)}
+                            >
+                              <Archive className="w-4 h-4" />
+                            </button>
+                          )}
+                          {role === "admin" && (
+                            <button
+                              onClick={(e) => openAction(e, "delete", client)}
+                              className="p-2 rounded-lg text-muted-foreground hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 transition-colors"
+                              title={copy.deletePermanently}
+                              aria-label={copy.deletePermanentlyLabel(client.name)}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -422,42 +490,102 @@ export default function ClientsPage() {
         }}
       />
 
-      {/* Delete Confirmation Modal */}
-      {deleteModalOpen && (
+      {/* Archive / restore / delete confirmation */}
+      {pending && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
+          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={closeAction} />
           <div
-            className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-            onClick={() => { if (!deleting) { setDeleteModalOpen(false); setClientToDelete(null); } }}
-          />
-          <div className="relative bg-card rounded-2xl shadow-2xl border border-border p-6 w-full max-w-md mx-4 animate-in fade-in zoom-in-95 duration-200">
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="client-action-title"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") closeAction();
+            }}
+            className="relative bg-card rounded-2xl shadow-2xl border border-border p-6 w-full max-w-md mx-4 animate-in fade-in zoom-in-95 duration-200"
+          >
             <div className="flex items-center gap-3 mb-4">
-              <div className="flex items-center justify-center w-10 h-10 rounded-full bg-red-100 dark:bg-red-900/30">
-                <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400" />
+              <div
+                className={`flex items-center justify-center w-10 h-10 rounded-full ${
+                  pending.action === "delete" ? "bg-red-100 dark:bg-red-900/30" : "bg-muted"
+                }`}
+              >
+                {pending.action === "delete" ? (
+                  <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400" />
+                ) : pending.action === "archive" ? (
+                  <Archive className="w-5 h-5 text-muted-foreground" />
+                ) : (
+                  <ArchiveRestore className="w-5 h-5 text-muted-foreground" />
+                )}
               </div>
-              <h2 className="text-lg font-bold text-card-foreground">{copy.deleteTitle}</h2>
+              <h2 id="client-action-title" className="text-lg font-semibold text-card-foreground">
+                {pending.action === "delete"
+                  ? copy.deleteTitle
+                  : pending.action === "archive"
+                    ? copy.archiveTitle
+                    : copy.restoreTitle}
+              </h2>
             </div>
-            <p className="text-sm text-muted-foreground mb-1">
-              {t.common.deleteConfirmBefore}
-              <span className="font-semibold text-card-foreground">{clientToDelete?.name}</span>
-              {t.common.deleteConfirmAfter}
-            </p>
-            <p className="text-sm text-muted-foreground mb-6">
-              {t.common.cannotUndo}
-            </p>
+
+            {pending.action === "archive" && (
+              <div className="text-sm text-muted-foreground space-y-2 mb-6">
+                <p>{withName(copy.archiveBody, pending.name)}</p>
+                <p>{copy.archiveKept}</p>
+              </div>
+            )}
+            {pending.action === "restore" && (
+              <p className="text-sm text-muted-foreground mb-6">{withName(copy.restoreBody, pending.name)}</p>
+            )}
+            {pending.action === "delete" && (
+              <div className="text-sm text-muted-foreground space-y-3 mb-6">
+                <p>
+                  {withName(copy.deleteBody, pending.name)}{" "}
+                  <span className="font-semibold text-card-foreground">{t.common.cannotUndo}</span>
+                </p>
+                <p>{copy.deleteArchiveInstead}</p>
+                <label className="block">
+                  <span className="block mb-1">{copy.typeName}</span>
+                  <input
+                    type="text"
+                    value={confirmText}
+                    onChange={(e) => setConfirmText(e.target.value)}
+                    placeholder={pending.name}
+                    disabled={working}
+                    autoFocus
+                    className="w-full h-10 px-3 rounded-lg border border-border bg-background text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </label>
+              </div>
+            )}
+
+            {actionError && (
+              <p role="alert" className="text-sm text-red-600 dark:text-red-400 mb-4">
+                {actionError}
+              </p>
+            )}
+
             <div className="flex gap-3 justify-end">
               <button
-                onClick={() => { setDeleteModalOpen(false); setClientToDelete(null); }}
-                disabled={deleting}
+                onClick={closeAction}
+                disabled={working}
+                autoFocus={pending.action !== "delete"}
                 className="px-4 py-2 rounded-lg text-sm font-semibold bg-muted text-muted-foreground hover:bg-accent transition-colors disabled:opacity-50"
               >
                 {t.common.cancel}
               </button>
               <button
-                onClick={confirmDelete}
-                disabled={deleting}
-                className="px-4 py-2 rounded-lg text-sm font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors disabled:opacity-50"
+                onClick={confirmAction}
+                disabled={working || (pending.action === "delete" && !nameConfirmed)}
+                className={`px-4 py-2 rounded-lg text-sm font-semibold text-white transition-colors disabled:opacity-50 ${
+                  pending.action === "delete"
+                    ? "bg-red-600 hover:bg-red-700"
+                    : "bg-action hover:bg-action-hover"
+                }`}
               >
-                {deleting ? t.common.deleting : t.common.delete}
+                {pending.action === "delete"
+                  ? working ? t.common.deleting : copy.deletePermanently
+                  : pending.action === "archive"
+                    ? working ? copy.archiving : copy.archive
+                    : working ? copy.restoring : copy.restore}
               </button>
             </div>
           </div>

@@ -8,7 +8,7 @@ import { collection, doc, getDoc, getDocs, query, where, type DocumentData, type
 import { Loader2, Mail, Phone, UserX } from "lucide-react";
 import { db } from "@/lib/firebase";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
-import { isClientInScope } from "@/lib/coachScope";
+import { isArchivedClient, isClientInScope } from "@/lib/coachScope";
 import { profilePhotoUrl } from "@/lib/profilePhoto";
 import { getClientProfilePhotoUrl, setClientProfilePhotoUrl } from "@/lib/clientProfilePhotoCache";
 import { initialsOf } from "@/lib/initials";
@@ -17,6 +17,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import Sidebar from "../../components/Sidebar";
 import Breadcrumbs from "../../components/Breadcrumbs";
+import { Badge } from "./components/Panel";
 import Overview from "./Overview";
 import WorkoutHistory from "./WorkoutHistory";
 import Progress from "./Progress";
@@ -37,6 +38,8 @@ export interface ClientProfile {
   photoUrl: string;
   memberSince: Date | null;
   goals: string | null;
+  /** Archived by `setClientArchived`: sign-in is off and the client is hidden from lists. */
+  archived: boolean;
   /** The program doc id behind `users.currentProgram` (a reference), or null. */
   currentProgramId: string | null;
   currentProgramName: string | null;
@@ -136,6 +139,7 @@ async function loadClient(clientId: string, scope: Parameters<typeof isClientInS
       photoUrl,
       memberSince: toDate(data.createdAt),
       goals: data.goals == null || data.goals === "" ? null : String(data.goals),
+      archived: isArchivedClient(data),
       currentProgramId,
       currentProgramName,
       activeProgram,
@@ -317,7 +321,14 @@ function ClientWorkspace({ client }: { client: ClientProfile }) {
         <div className="flex min-w-0 items-center gap-4">
           <Avatar name={profile.name} photoUrl={profile.photoUrl} />
           <div className="min-w-0">
-            <h1 className="truncate text-3xl font-semibold tracking-tight text-foreground">{profile.name}</h1>
+            <div className="flex items-center gap-3">
+              <h1 className="truncate text-3xl font-semibold tracking-tight text-foreground">{profile.name}</h1>
+              {profile.archived && (
+                <span title={copy.archivedHint} className="shrink-0">
+                  <Badge>{copy.archived}</Badge>
+                </span>
+              )}
+            </div>
             <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
               {profile.email && (
                 <a href={`mailto:${profile.email}`} className="inline-flex items-center gap-1.5 hover:text-foreground">
