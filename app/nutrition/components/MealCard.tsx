@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import { ArrowLeftRight, BookmarkPlus, Clock, Plus, StickyNote, Trash2, X } from "lucide-react";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
+import { cn } from "@/lib/utils";
 import FoodPicker from "./FoodPicker";
 import {
   Food,
@@ -38,6 +39,14 @@ interface MealCardProps {
 }
 
 const DEFAULT_GRAMS = 100;
+
+const MACRO_KEYS = ["protein", "carbs", "fat"] as const;
+
+// Below 40.5rem a row is a three-column grid: name and buttons, amount and calories, then the labelled macros.
+const rowClass = "grid grid-cols-3 gap-x-3 gap-y-2 px-5 py-3 @min-[40.5rem]:table-row";
+const kcalCellClass = "order-4 text-right tabular-nums @min-[40.5rem]:px-2 @3xl:px-3 @min-[40.5rem]:py-2";
+const macroCellClass = "order-5 tabular-nums @min-[40.5rem]:px-2 @3xl:px-3 @min-[40.5rem]:py-2 @min-[40.5rem]:text-right";
+const macroLabelClass = "block text-xs font-normal text-muted-foreground @min-[40.5rem]:hidden";
 
 type PickerTarget = { kind: "add" } | { kind: "alternative"; itemId: string };
 
@@ -132,14 +141,14 @@ export default function MealCard({ meal, onChange, onDelete, onSaveToLibrary }: 
         : null;
 
     return (
-      <tr key={option.id} className={isAlternative ? "bg-muted/20" : "border-t border-border/60"}>
-        <td className={isAlternative ? "py-2 pl-10 pr-3" : "px-5 py-2"}>
+      <tr key={option.id} className={cn(rowClass, isAlternative ? "bg-muted/20" : "border-t border-border/60")}>
+        <td className={cn("order-1 col-span-2 min-w-0 @min-[40.5rem]:py-2 @min-[40.5rem]:pr-2 @3xl:pr-3", isAlternative ? "@min-[40.5rem]:pl-10" : "@min-[40.5rem]:pl-5")}>
           {isAlternative && (
             <span className="mr-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">{extra.or}</span>
           )}
           <span className={isAlternative ? "text-card-foreground" : "font-medium text-card-foreground"}>{label}</span>
         </td>
-        <td className="px-3 py-2">
+        <td className="order-3 col-span-2 min-w-0 @min-[40.5rem]:px-2 @3xl:px-3 @min-[40.5rem]:py-2">
           <div className="flex items-center gap-1">
             <AmountInput
               amount={amount}
@@ -170,11 +179,17 @@ export default function MealCard({ meal, onChange, onDelete, onSaveToLibrary }: 
           </div>
           {weightNote && <p className="mt-1 text-xs tabular-nums text-muted-foreground">{weightNote}</p>}
         </td>
-        <td className="px-3 py-2 text-right tabular-nums text-card-foreground">{kcal}</td>
-        <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{grams("protein")}</td>
-        <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{grams("carbs")}</td>
-        <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{grams("fat")}</td>
-        <td className="px-3 py-2 text-right">
+        <td className={cn(kcalCellClass, "pt-1.5 text-card-foreground")}>
+          {kcal}
+          <span className="text-muted-foreground @min-[40.5rem]:hidden"> {copy.kcal}</span>
+        </td>
+        {MACRO_KEYS.map((key) => (
+          <td key={key} className={cn(macroCellClass, "text-muted-foreground")}>
+            <span className={macroLabelClass}>{copy[key]}</span>
+            {grams(key)}
+          </td>
+        ))}
+        <td className="order-2 text-right @min-[40.5rem]:px-2 @3xl:px-3 @min-[40.5rem]:py-2">
           <div className="flex items-center justify-end gap-0.5">
             {!isAlternative && (
               <button
@@ -208,7 +223,7 @@ export default function MealCard({ meal, onChange, onDelete, onSaveToLibrary }: 
 
   return (
     <section className="rounded-xl border border-border bg-card shadow-sm" aria-label={meal.name || copy.meal}>
-      <header className="flex items-center justify-between gap-4 rounded-t-xl border-b border-border bg-zinc-200 px-5 py-3">
+      <header className="flex flex-col gap-1 rounded-t-xl sm:flex-row sm:items-center sm:justify-between sm:gap-4 border-b border-border bg-zinc-200 px-5 py-3">
         <input
           value={meal.name}
           onChange={(e) => onChange({ ...meal, name: e.target.value })}
@@ -216,8 +231,8 @@ export default function MealCard({ meal, onChange, onDelete, onSaveToLibrary }: 
           placeholder={copy.mealName}
           className="-ml-2 min-w-0 flex-1 rounded-md bg-transparent px-2 py-1 text-base font-semibold text-card-foreground placeholder:text-muted-foreground hover:bg-muted/60 focus:bg-muted/60 focus:outline-none focus:ring-2 focus:ring-ring"
         />
-        <div className="flex shrink-0 items-center gap-4">
-          <p className="text-sm tabular-nums text-muted-foreground">
+        <div className="flex items-center gap-2 sm:shrink-0 sm:gap-4">
+          <p className="mr-auto whitespace-nowrap text-sm tabular-nums text-muted-foreground">
             <span className="font-semibold text-card-foreground">{mealKcal}</span> {copy.kcal}
           </p>
           {onSaveToLibrary && (
@@ -226,10 +241,10 @@ export default function MealCard({ meal, onChange, onDelete, onSaveToLibrary }: 
               onClick={onSaveToLibrary}
               disabled={meal.items.length === 0}
               title={copy.saveToLibrary}
-              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"
+              className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"
             >
-              <BookmarkPlus className="h-4 w-4" />
-              {copy.saveToLibrary}
+              <BookmarkPlus className="h-4 w-4 shrink-0" />
+              <span className="truncate">{copy.saveToLibrary}</span>
             </button>
           )}
           {onDelete && (
@@ -277,29 +292,30 @@ export default function MealCard({ meal, onChange, onDelete, onSaveToLibrary }: 
       </div>
 
       {meal.items.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
+        // A table when the card is wide enough; otherwise each food is stacked over a few lines.
+        <div className="@container overflow-x-auto">
+          <table className="block w-full text-sm @min-[40.5rem]:table">
+            <thead className="hidden @min-[40.5rem]:table-header-group">
               <tr className="text-left text-xs font-medium text-muted-foreground">
                 <th scope="col" className="px-5 py-2 font-medium">{copy.food}</th>
-                <th scope="col" className="w-52 px-3 py-2 font-medium">{copy.amount}</th>
-                <th scope="col" className="w-24 px-3 py-2 text-right font-medium">{copy.calories}</th>
-                <th scope="col" className="w-24 px-3 py-2 text-right font-medium">{copy.protein}</th>
-                <th scope="col" className="w-24 px-3 py-2 text-right font-medium">{copy.carbs}</th>
-                <th scope="col" className="w-24 px-3 py-2 text-right font-medium">{copy.fat}</th>
-                <th scope="col" className="w-16 px-3 py-2"><span className="sr-only">{copy.actions}</span></th>
+                <th scope="col" className="w-44 px-2 py-2 font-medium @3xl:w-52 @3xl:px-3">{copy.amount}</th>
+                <th scope="col" className="px-2 py-2 text-right font-medium @3xl:w-24 @3xl:px-3">{copy.calories}</th>
+                <th scope="col" className="px-2 py-2 text-right font-medium @3xl:w-24 @3xl:px-3">{copy.protein}</th>
+                <th scope="col" className="px-2 py-2 text-right font-medium @3xl:w-24 @3xl:px-3">{copy.carbs}</th>
+                <th scope="col" className="px-2 py-2 text-right font-medium @3xl:w-24 @3xl:px-3">{copy.fat}</th>
+                <th scope="col" className="w-16 px-2 py-2 @3xl:px-3"><span className="sr-only">{copy.actions}</span></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="block @min-[40.5rem]:table-row-group">
               {meal.items.flatMap((item) => [
                 renderOption(item, item, false),
                 ...(item.alternatives ?? []).map((alt) => renderOption(item, alt, true)),
               ])}
             </tbody>
-            <tfoot>
-              <tr className="border-t border-border bg-muted/40 font-semibold text-card-foreground">
-                <th scope="row" className="px-5 py-2 text-left">{copy.mealTotal}</th>
-                <td className="px-3 py-2 font-normal tabular-nums text-muted-foreground">
+            <tfoot className="block @min-[40.5rem]:table-footer-group">
+              <tr className={cn(rowClass, "border-t border-border bg-muted/40 font-semibold text-card-foreground")}>
+                <th scope="row" className="order-1 text-left @min-[40.5rem]:px-5 @min-[40.5rem]:py-2">{copy.mealTotal}</th>
+                <td className="order-1 text-right font-normal tabular-nums text-muted-foreground @min-[40.5rem]:px-2 @3xl:px-3 @min-[40.5rem]:py-2 @min-[40.5rem]:text-left">
                   {rangeText(
                     meal.items.reduce((s, it) => s + it.grams, 0),
                     meal.items.reduce((s, it) => s + (it.gramsMax ?? it.grams), 0),
@@ -307,11 +323,17 @@ export default function MealCard({ meal, onChange, onDelete, onSaveToLibrary }: 
                   )}{" "}
                   g
                 </td>
-                <td className="px-3 py-2 text-right tabular-nums">{mealKcal}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{formatGrams(totals.protein, locale)} g</td>
-                <td className="px-3 py-2 text-right tabular-nums">{formatGrams(totals.carbs, locale)} g</td>
-                <td className="px-3 py-2 text-right tabular-nums">{formatGrams(totals.fat, locale)} g</td>
-                <td />
+                <td className={kcalCellClass}>
+                  {mealKcal}
+                  <span className="font-normal text-muted-foreground @min-[40.5rem]:hidden"> {copy.kcal}</span>
+                </td>
+                {MACRO_KEYS.map((key) => (
+                  <td key={key} className={macroCellClass}>
+                    <span className={macroLabelClass}>{copy[key]}</span>
+                    {formatGrams(totals[key], locale)} g
+                  </td>
+                ))}
+                <td className="hidden @min-[40.5rem]:table-cell" />
               </tr>
             </tfoot>
           </table>
