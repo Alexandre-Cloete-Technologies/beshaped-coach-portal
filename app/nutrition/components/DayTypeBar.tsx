@@ -62,12 +62,12 @@ export default function DayTypeBar({
 
   return (
     <section aria-label={copy.dayTypes} className="rounded-xl border border-border bg-card shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-3.5">
+      <div className="flex flex-col items-start justify-between gap-3 border-b border-border px-5 py-3.5 sm:flex-row">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-card-foreground">{copy.dayTypes}</h2>
           <p className="mt-0.5 text-sm text-muted-foreground">{copy.dayTypesHint}</p>
         </div>
-        <div ref={menuRef} className="relative">
+        <div ref={menuRef} className="relative shrink-0">
           <button
             type="button"
             onClick={() => setMenuOpen((o) => !o)}
@@ -79,7 +79,7 @@ export default function DayTypeBar({
             {copy.addDayType}
           </button>
           {menuOpen && (
-            <div role="menu" className="absolute right-0 z-20 mt-1.5 w-56 overflow-hidden rounded-xl border border-border bg-popover p-1 shadow-lg">
+            <div role="menu" className="absolute left-0 z-20 mt-1.5 w-56 sm:left-auto sm:right-0 overflow-hidden rounded-xl border border-border bg-popover p-1 shadow-lg">
               <button
                 type="button"
                 role="menuitem"
@@ -139,7 +139,7 @@ export default function DayTypeBar({
       {/* The selected day type's name and weekdays. */}
       <div className="flex flex-wrap items-end gap-x-6 gap-y-3 px-5 py-4">
         {/* Same control as the program builder's Free / Custom / Paid. */}
-        <div className="w-72">
+        <div className="w-full sm:w-72">
           <p className="mb-1.5 block text-xs font-medium text-muted-foreground">{copy.dayName}</p>
           <div
             role="radiogroup"
@@ -166,7 +166,7 @@ export default function DayTypeBar({
             })}
           </div>
         </div>
-        <div>
+        <div className="w-full sm:w-auto">
           <span className="mb-1.5 block text-xs font-medium text-muted-foreground">{copy.appliesOn}</span>
           <div className="flex gap-1" role="group" aria-label={copy.appliesOn}>
             {ALL_WEEKDAYS.map((w) => {
@@ -178,7 +178,7 @@ export default function DayTypeBar({
                   aria-pressed={on}
                   onClick={() => toggleWeekday(w)}
                   className={cn(
-                    "h-9 w-11 rounded-md border text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "h-9 min-w-0 flex-1 rounded-md sm:w-11 sm:flex-none border text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     on ? "border-action bg-action text-white" : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
                   )}
                 >

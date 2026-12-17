@@ -174,7 +174,7 @@ function SavedMealEditorContent({ mealId }: { mealId?: string }) {
             </label>
           </div>
 
-          <div className="flex shrink-0 items-center gap-3 self-start md:self-auto">
+          <div className="flex flex-wrap items-center gap-3 self-start md:shrink-0 md:self-auto">
             <span
               className={`flex items-center gap-1.5 text-sm ${isDirty ? "text-foreground" : "text-muted-foreground"}`}
               aria-live="polite"
@@ -201,9 +201,9 @@ function SavedMealEditorContent({ mealId }: { mealId?: string }) {
 
         <NutritionTabs />
 
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_300px]">
           <MealCard meal={meal} onChange={(next) => setMeal((m) => ({ ...next, category: m.category }))} />
-          <div className="space-y-4 lg:sticky lg:top-8">
+          <div className="space-y-4 xl:sticky xl:top-8">
             <aside className="rounded-xl border border-border bg-card p-5 shadow-sm" aria-label={copy.mealTotals}>
               <p className="text-sm font-medium text-muted-foreground">{copy.mealTotals}</p>
               <p className="mt-1 text-3xl font-semibold tracking-tight tabular-nums text-card-foreground">
