@@ -6,13 +6,14 @@ import AddClientModal from "../components/AddClientModal";
 import AssignProgramModal from "../components/AssignProgramModal";
 import Link from "next/link";
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getDoc } from "firebase/firestore";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { fetchScopedClients, getDocsWhereIn, isArchivedClient } from "@/lib/coachScope";
 import { clientRemovalErrorMessage, deleteClientPermanently, setClientArchived } from "@/lib/clientRemoval";
 import { completedAt, formatLastWorkout } from "@/lib/clientActivity";
 import { initialsOf } from "@/lib/initials";
+import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
 import { profilePhotoUrl } from "@/lib/profilePhoto";
 import { setClientProfilePhotoUrl } from "@/lib/clientProfilePhotoCache";
 
@@ -46,6 +47,18 @@ type ClientListItem = {
 
 const TABLE_AVATAR_PX = 36;
 
+/** A sentence with the client's name in bold where the text says `{name}`. */
+function withName(text: string, name: string) {
+  const [before, after = ""] = text.split("{name}");
+  return (
+    <>
+      {before}
+      <span className="font-semibold text-card-foreground">{name}</span>
+      {after}
+    </>
+  );
+}
+
 function ClientsTableRowAvatar({
   name,
   photo,
@@ -55,6 +68,7 @@ function ClientsTableRowAvatar({
   photo: string;
   avatarGradient: string;
 }) {
+  const t = useMessages();
   // The URL that failed to load; a new photo URL gets a fresh attempt.
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const url = photo?.trim() ?? "";
@@ -72,7 +86,7 @@ function ClientsTableRowAvatar({
       {show ? (
         <Image
           src={url}
-          alt={`${name} profile photo`}
+          alt={t.common.profilePhoto(name)}
           width={TABLE_AVATAR_PX}
           height={TABLE_AVATAR_PX}
           className="h-full w-full object-cover"
@@ -95,9 +109,12 @@ function ClientsTableRowAvatar({
 
 export default function ClientsPage() {
   const { uid, role } = useSignedInCoach();
-  const [clients, setClients] = useState<ClientListItem[]>([]);
+  const { locale } = useLocale();
+  const t = useMessages();
+  const copy = t.clientsPage;
+  const [loadedClients, setClients] = useState<ClientListItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -117,11 +134,11 @@ export default function ClientsPage() {
           if (c.photo) setClientProfilePhotoUrl(c.id, c.photo);
         }
         setClients(fetchedUsers);
-        setError(null);
+        setError(false);
       })
       .catch((err) => {
         console.error("Error fetching users:", err);
-        setError("Failed to load users from database");
+        setError(true);
       })
       .finally(() => setLoading(false));
 
@@ -190,6 +207,18 @@ export default function ClientsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch only when the signed-in coach changes
   }, [uid, role]);
 
+  // Stand-ins for missing values ("No Program", "No email") are translated here, so switching language needs no reload.
+  const clients = useMemo(
+    () =>
+      loadedClients.map((c) => ({
+        ...c,
+        name: t.placeholders[c.name] ?? c.name,
+        email: t.placeholders[c.email] ?? c.email,
+        currentProgram: t.placeholders[c.currentProgram] ?? c.currentProgram,
+      })),
+    [loadedClients, t]
+  );
+
   const archivedCount = clients.filter((c) => c.archived).length;
   const activeCount = clients.length - archivedCount;
 
@@ -234,7 +263,7 @@ export default function ClientsPage() {
       setPending(null);
     } catch (err) {
       console.error(`Client ${pending.action} failed for ${pending.id}:`, err);
-      setActionError(clientRemovalErrorMessage(err));
+      setActionError(clientRemovalErrorMessage(err, copy.removalErrors));
     } finally {
       setWorking(false);
     }
@@ -254,9 +283,9 @@ export default function ClientsPage() {
           <div className="mb-6">
             <div className="flex items-start justify-between mb-4">
               <div>
-                <h1 className="text-3xl font-semibold tracking-tight text-foreground">Clients</h1>
+                <h1 className="text-3xl font-semibold tracking-tight text-foreground">{copy.title}</h1>
                 <p className="mt-1.5 text-muted-foreground">
-                  {loading ? "Everyone you coach." : `${activeCount} ${activeCount === 1 ? "client" : "clients"}`}
+                  {loading ? copy.subtitle : copy.count(activeCount)}
                 </p>
               </div>
             </div>
@@ -268,7 +297,7 @@ export default function ClientsPage() {
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 <input
                   type="text"
-                  placeholder="Search by name, email or program…"
+                  placeholder={copy.searchPlaceholder}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full h-10 pl-10 pr-3 rounded-lg border border-border bg-card text-sm text-card-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent transition-all"
@@ -283,7 +312,7 @@ export default function ClientsPage() {
                     onChange={(e) => setShowArchived(e.target.checked)}
                     className="h-4 w-4 rounded border-border accent-action"
                   />
-                  Show archived ({archivedCount})
+                  {copy.showArchived(archivedCount)}
                 </label>
               )}
 
@@ -291,7 +320,7 @@ export default function ClientsPage() {
                 onClick={() => setAssignModalOpen(true)}
                 className="h-10 px-4 rounded-lg border border-border bg-card text-card-foreground text-sm font-medium flex items-center gap-2 hover:bg-accent transition-colors shadow-sm"
               >
-                Assign program
+                {t.common.assignProgram}
               </button>
 
               {/* Add New Client Button */}
@@ -299,7 +328,7 @@ export default function ClientsPage() {
                 onClick={() => setIsModalOpen(true)}
                 className="h-10 px-4 rounded-lg bg-action text-white text-sm font-medium flex items-center gap-2 hover:bg-action-hover transition-colors shadow-sm"
               >
-                Add client
+                {t.common.addClient}
               </button>
             </div>
           </div>
@@ -310,16 +339,16 @@ export default function ClientsPage() {
               <thead>
                 <tr className="border-b border-border bg-muted/30">
                   <th className="text-left py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Client
+                    {copy.client}
                   </th>
                   <th className="text-left py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Current program
+                    {copy.currentProgram}
                   </th>
                   <th className="text-left py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Last workout
+                    {t.common.lastWorkout}
                   </th>
                   <th className="text-right py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Actions
+                    {t.common.actions}
                   </th>
                 </tr>
               </thead>
@@ -327,23 +356,23 @@ export default function ClientsPage() {
                 {loading ? (
                   <tr>
                     <td colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
-                      Loading clients...
+                      {t.common.loadingClients}
                     </td>
                   </tr>
                 ) : error ? (
                   <tr>
                     <td colSpan={4} className="py-8 text-center text-sm text-red-500">
-                      {error}
+                      {copy.loadFailed}
                     </td>
                   </tr>
                 ) : filteredClients.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
                       {searchQuery.trim()
-                        ? "No clients match your search"
+                        ? copy.noMatch
                         : archivedCount > 0
-                          ? "No active clients. Turn on “Show archived” to see the rest."
-                          : "No clients yet"}
+                          ? copy.noActive
+                          : t.common.noClientsYet}
                     </td>
                   </tr>
                 ) : (
@@ -368,7 +397,7 @@ export default function ClientsPage() {
                               {client.name}
                               {client.archived && (
                                 <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                                  Archived
+                                  {t.clientDetail.archived}
                                 </span>
                               )}
                             </p>
@@ -395,7 +424,7 @@ export default function ClientsPage() {
                               client.lastWorkoutAt === null || now.getTime() - client.lastWorkoutAt.getTime() >= QUIET_AFTER_DAYS * 86_400_000 ? "bg-amber-500" : "bg-emerald-500"
                             }`}
                           />
-                          {formatLastWorkout(client.lastWorkoutAt, now)}
+                          {formatLastWorkout(client.lastWorkoutAt, t.clientDetail, locale, now)}
                         </Link>
                       </td>
 
@@ -406,8 +435,8 @@ export default function ClientsPage() {
                             <button
                               onClick={(e) => openAction(e, "restore", client)}
                               className="p-2 rounded-lg text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
-                              title="Restore client"
-                              aria-label={`Restore ${client.name}`}
+                              title={copy.restoreTitle}
+                              aria-label={copy.restoreLabel(client.name)}
                             >
                               <ArchiveRestore className="w-4 h-4" />
                             </button>
@@ -415,8 +444,8 @@ export default function ClientsPage() {
                             <button
                               onClick={(e) => openAction(e, "archive", client)}
                               className="p-2 rounded-lg text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
-                              title="Archive client"
-                              aria-label={`Archive ${client.name}`}
+                              title={copy.archiveTitle}
+                              aria-label={copy.archiveLabel(client.name)}
                             >
                               <Archive className="w-4 h-4" />
                             </button>
@@ -425,8 +454,8 @@ export default function ClientsPage() {
                             <button
                               onClick={(e) => openAction(e, "delete", client)}
                               className="p-2 rounded-lg text-muted-foreground hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 transition-colors"
-                              title="Delete permanently"
-                              aria-label={`Delete ${client.name} permanently`}
+                              title={copy.deletePermanently}
+                              aria-label={copy.deletePermanentlyLabel(client.name)}
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -488,40 +517,33 @@ export default function ClientsPage() {
                   <ArchiveRestore className="w-5 h-5 text-muted-foreground" />
                 )}
               </div>
-              <h2 id="client-action-title" className="text-lg font-bold text-card-foreground">
+              <h2 id="client-action-title" className="text-lg font-semibold text-card-foreground">
                 {pending.action === "delete"
-                  ? "Delete client permanently"
+                  ? copy.deleteTitle
                   : pending.action === "archive"
-                    ? "Archive client"
-                    : "Restore client"}
+                    ? copy.archiveTitle
+                    : copy.restoreTitle}
               </h2>
             </div>
 
             {pending.action === "archive" && (
               <div className="text-sm text-muted-foreground space-y-2 mb-6">
-                <p>
-                  <span className="font-semibold text-card-foreground">{pending.name}</span> won&apos;t be able to
-                  sign in to the app, and will be hidden from your client lists.
-                </p>
-                <p>Their workouts, logs and photos are kept. You can restore them at any time.</p>
+                <p>{withName(copy.archiveBody, pending.name)}</p>
+                <p>{copy.archiveKept}</p>
               </div>
             )}
             {pending.action === "restore" && (
-              <p className="text-sm text-muted-foreground mb-6">
-                <span className="font-semibold text-card-foreground">{pending.name}</span> will be able to sign in
-                again, and will show in your client lists.
-              </p>
+              <p className="text-sm text-muted-foreground mb-6">{withName(copy.restoreBody, pending.name)}</p>
             )}
             {pending.action === "delete" && (
               <div className="text-sm text-muted-foreground space-y-3 mb-6">
                 <p>
-                  This erases <span className="font-semibold text-card-foreground">{pending.name}</span>&apos;s
-                  account and everything they have logged: workouts, nutrition, body weight, progress photos and
-                  programs. <span className="font-semibold text-card-foreground">It can&apos;t be undone.</span>
+                  {withName(copy.deleteBody, pending.name)}{" "}
+                  <span className="font-semibold text-card-foreground">{t.common.cannotUndo}</span>
                 </p>
-                <p>To stop working with a client but keep their history, archive them instead.</p>
+                <p>{copy.deleteArchiveInstead}</p>
                 <label className="block">
-                  <span className="block mb-1">Type their name to confirm:</span>
+                  <span className="block mb-1">{copy.typeName}</span>
                   <input
                     type="text"
                     value={confirmText}
@@ -548,7 +570,7 @@ export default function ClientsPage() {
                 autoFocus={pending.action !== "delete"}
                 className="px-4 py-2 rounded-lg text-sm font-semibold bg-muted text-muted-foreground hover:bg-accent transition-colors disabled:opacity-50"
               >
-                Cancel
+                {t.common.cancel}
               </button>
               <button
                 onClick={confirmAction}
@@ -560,10 +582,10 @@ export default function ClientsPage() {
                 }`}
               >
                 {pending.action === "delete"
-                  ? working ? "Deleting…" : "Delete permanently"
+                  ? working ? t.common.deleting : copy.deletePermanently
                   : pending.action === "archive"
-                    ? working ? "Archiving…" : "Archive"
-                    : working ? "Restoring…" : "Restore"}
+                    ? working ? copy.archiving : copy.archive
+                    : working ? copy.restoring : copy.restore}
               </button>
             </div>
           </div>

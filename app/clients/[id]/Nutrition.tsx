@@ -14,6 +14,8 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import ClientNutritionPlan from "./ClientNutritionPlan";
+import { useClientFormats } from "./lib/formats";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 
 interface NutritionProps {
   clientId: string;
@@ -32,13 +34,6 @@ interface NutritionLog {
 }
 
 const MEAL_ORDER: MealType[] = ["breakfast", "lunch", "dinner", "snack"];
-
-const MEAL_LABEL: Record<MealType, string> = {
-  breakfast: "Breakfast",
-  lunch: "Lunch",
-  dinner: "Dinner",
-  snack: "Snack",
-};
 
 const MEAL_PILL: Record<MealType, string> = {
   breakfast: "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
@@ -86,24 +81,6 @@ function addDays(date: Date, days: number): Date {
 
 function isMealType(value: string): value is MealType {
   return (MEAL_ORDER as string[]).includes(value);
-}
-
-function mealLabel(meal: string): string {
-  return isMealType(meal) ? MEAL_LABEL[meal] : meal;
-}
-
-function formatEatenAt(date: Date): string {
-  if (date.getTime() <= 0) return "Time unknown";
-  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-}
-
-function formatHeading(date: Date): string {
-  return date.toLocaleDateString(undefined, {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
 }
 
 function isMissingIndex(err: unknown): boolean {
@@ -192,6 +169,11 @@ function buildSections(logs: NutritionLog[]): MealSection[] {
 const NO_LOGS: NutritionLog[] = [];
 
 export default function Nutrition({ clientId, clientName }: NutritionProps) {
+  const t = useMessages();
+  const copy = t.mealPhotos;
+  const formats = useClientFormats();
+  const mealLabel = (meal: string) => copy.meals[meal] ?? meal;
+  const formatEatenAt = (date: Date) => (date.getTime() <= 0 ? copy.timeUnknown : formats.time(date));
   const today = useMemo(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -201,7 +183,7 @@ export default function Nutrition({ clientId, clientName }: NutritionProps) {
   const [result, setResult] = useState<{
     key: string;
     logs: NutritionLog[];
-    error: string | null;
+    failed: boolean;
   } | null>(null);
   const [selectedLog, setSelectedLog] = useState<NutritionLog | null>(null);
   const [failedPhotos, setFailedPhotos] = useState<Set<string>>(new Set());
@@ -211,7 +193,7 @@ export default function Nutrition({ clientId, clientName }: NutritionProps) {
   const requestKey = `${clientId}|${dateKey}`;
   const loading = result?.key !== requestKey;
   const logs = !loading && result ? result.logs : NO_LOGS;
-  const error = !loading && result ? result.error : null;
+  const failed = !loading && result ? result.failed : false;
 
   useEffect(() => {
     if (!clientId) return;
@@ -220,11 +202,11 @@ export default function Nutrition({ clientId, clientName }: NutritionProps) {
 
     fetchNutritionLogs(clientId, dateKey)
       .then((nextLogs) => {
-        if (!cancelled) setResult({ key, logs: nextLogs, error: null });
+        if (!cancelled) setResult({ key, logs: nextLogs, failed: false });
       })
       .catch((err) => {
         console.error("Error fetching nutrition logs:", err);
-        if (!cancelled) setResult({ key, logs: [], error: "Couldn’t load meal photos for this day." });
+        if (!cancelled) setResult({ key, logs: [], failed: true });
       });
 
     return () => {
@@ -260,13 +242,13 @@ export default function Nutrition({ clientId, clientName }: NutritionProps) {
         <div className="bg-card rounded-xl border border-border shadow-sm p-4 sm:p-5">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h2 className="text-lg font-semibold text-foreground">Meal photos</h2>
+              <h2 className="text-lg font-semibold text-foreground">{copy.title}</h2>
               <p className="text-sm text-muted-foreground mt-0.5">
                 {loading
-                  ? "Loading this day…"
+                  ? copy.loadingDay
                   : photoCount === 0
-                    ? "No photos logged"
-                    : `${photoCount} photo${photoCount === 1 ? "" : "s"}`}
+                    ? copy.noneThisDay
+                    : copy.count(photoCount)}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -274,7 +256,7 @@ export default function Nutrition({ clientId, clientName }: NutritionProps) {
                 type="button"
                 onClick={() => setSelectedDate((date) => addDays(date, -1))}
                 className="p-2 rounded-lg border border-border hover:bg-accent transition-colors"
-                aria-label="Previous day"
+                aria-label={copy.previousDay}
               >
                 <ChevronLeft className="w-4 h-4 text-muted-foreground" />
               </button>
@@ -286,13 +268,13 @@ export default function Nutrition({ clientId, clientName }: NutritionProps) {
                   setSelectedDate(parseDateKey(event.target.value));
                 }}
                 className="h-9 px-3 text-sm bg-card border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-card-foreground"
-                aria-label="Select day"
+                aria-label={copy.selectDay}
               />
               <button
                 type="button"
                 onClick={() => setSelectedDate((date) => addDays(date, 1))}
                 className="p-2 rounded-lg border border-border hover:bg-accent transition-colors"
-                aria-label="Next day"
+                aria-label={copy.nextDay}
               >
                 <ChevronRight className="w-4 h-4 text-muted-foreground" />
               </button>
@@ -302,28 +284,28 @@ export default function Nutrition({ clientId, clientName }: NutritionProps) {
                   onClick={() => setSelectedDate(today)}
                   className="h-9 px-3 text-sm font-medium rounded-lg border border-border hover:bg-accent transition-colors text-foreground"
                 >
-                  Today
+                  {t.clientDetail.today}
                 </button>
               )}
             </div>
           </div>
-          <p className="mt-3 text-sm font-medium text-foreground">{formatHeading(selectedDate)}</p>
+          <p className="mt-3 text-sm font-medium text-foreground">{formats.dateLong(selectedDate)}</p>
         </div>
 
-        {error && (
+        {failed && (
           <div className="bg-card rounded-xl border border-red-200 dark:border-red-900 p-6 text-sm text-red-600 dark:text-red-400">
-            {error}
+            {copy.loadFailed}
           </div>
         )}
 
-        {loading && !error && (
+        {loading && !failed && (
           <div className="bg-card rounded-xl border border-border shadow-sm p-10 flex flex-col items-center justify-center">
             <div className="animate-spin rounded-full h-8 w-8 border-2 border-primary border-t-transparent mb-3" />
-            <p className="text-sm text-muted-foreground">Loading meal photos…</p>
+            <p className="text-sm text-muted-foreground">{copy.loading}</p>
           </div>
         )}
 
-        {!loading && !error && (
+        {!loading && !failed && (
           <div className="flex flex-col gap-4">
             {sections.map((section) => {
               const pill = isMealType(section.meal) ? MEAL_PILL[section.meal] : "bg-muted text-foreground";
@@ -340,13 +322,13 @@ export default function Nutrition({ clientId, clientName }: NutritionProps) {
                     </div>
                     <span className="text-xs text-muted-foreground">
                       {section.logs.length === 0
-                        ? "No photos"
-                        : `${section.logs.length} photo${section.logs.length === 1 ? "" : "s"}`}
+                        ? copy.none
+                        : copy.count(section.logs.length)}
                     </span>
                   </div>
 
                   {section.logs.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No photos logged for this meal.</p>
+                    <p className="text-sm text-muted-foreground">{copy.noneForMeal}</p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                       {section.logs.map((log) => {
@@ -360,12 +342,12 @@ export default function Nutrition({ clientId, clientName }: NutritionProps) {
                               type="button"
                               className="relative block w-full aspect-[4/5] bg-muted"
                               onClick={() => setSelectedLog(log)}
-                              aria-label={`Open ${mealLabel(section.meal)} photo from ${formatEatenAt(log.eatenAt)}`}
+                              aria-label={copy.openPhoto(mealLabel(section.meal), formatEatenAt(log.eatenAt))}
                             >
                               {showPhoto ? (
                                 <Image
                                   src={log.photoUrl}
-                                  alt={`${mealLabel(section.meal)} at ${formatEatenAt(log.eatenAt)}`}
+                                  alt={copy.photoAlt(mealLabel(section.meal), formatEatenAt(log.eatenAt))}
                                   fill
                                   unoptimized
                                   className="object-cover"
@@ -374,7 +356,7 @@ export default function Nutrition({ clientId, clientName }: NutritionProps) {
                                 />
                               ) : (
                                 <span className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
-                                  Photo unavailable
+                                  {copy.unavailable}
                                 </span>
                               )}
                             </button>
@@ -413,7 +395,7 @@ export default function Nutrition({ clientId, clientName }: NutritionProps) {
               type="button"
               className="absolute -top-12 right-0 text-white hover:text-gray-300 p-2"
               onClick={() => setSelectedLog(null)}
-              aria-label="Close photo"
+              aria-label={copy.closePhoto}
             >
               <X className="w-8 h-8" />
             </button>
@@ -421,7 +403,7 @@ export default function Nutrition({ clientId, clientName }: NutritionProps) {
               {selectedLog.photoUrl && !failedPhotos.has(selectedLog.id) ? (
                 <Image
                   src={selectedLog.photoUrl}
-                  alt={`${mealLabel(selectedLog.meal)} at ${formatEatenAt(selectedLog.eatenAt)}`}
+                  alt={copy.photoAlt(mealLabel(selectedLog.meal), formatEatenAt(selectedLog.eatenAt))}
                   fill
                   unoptimized
                   className="object-contain"
@@ -429,7 +411,7 @@ export default function Nutrition({ clientId, clientName }: NutritionProps) {
                 />
               ) : (
                 <span className="absolute inset-0 flex items-center justify-center text-sm text-white/70">
-                  Photo unavailable
+                  {copy.unavailable}
                 </span>
               )}
             </div>

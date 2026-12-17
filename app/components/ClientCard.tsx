@@ -8,6 +8,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { initialsOf } from "@/lib/initials";
 import { formatLastWorkout, type ClientActivity } from "@/lib/clientActivity";
+import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
 
 /** The card's three quick links: small outline buttons, a step less rounded than the card. */
 const cardLinkClass = cn(buttonVariants({ variant: "outline", size: "sm" }), "rounded-sm font-normal shadow-none");
@@ -52,18 +53,22 @@ const AVATAR_PX = 44;
 
 export default function ClientCard({ client }: { client: ClientData }) {
   const router = useRouter();
+  const { locale } = useLocale();
+  const t = useMessages();
+  const copy = t.dashboard;
   // The URL that failed to load; a new photo URL gets a fresh attempt.
   const [failedPhotoUrl, setFailedPhotoUrl] = useState<string | null>(null);
   const photoUrl = client.photo?.trim() ?? "";
   const showProfileImage = photoUrl.length > 0 && failedPhotoUrl !== photoUrl;
 
   const { activity } = client;
+  const nextName = activity.nextWorkout && (t.placeholders[activity.nextWorkout.name] ?? activity.nextWorkout.name);
 
   // Program name, and where the client is in it (from their next open workout day)
   const formatProgramInfo = () => {
     const next = activity.nextWorkout;
     if (!next) return client.currentProgram;
-    return `${client.currentProgram} • Phase ${next.phaseNumber} · Week ${next.weekNumber} · Day ${next.dayNumber}`;
+    return `${client.currentProgram} • ${t.clientDetail.programDay(next.phaseNumber, next.weekNumber, next.dayNumber)}`;
   };
 
   return (
@@ -84,7 +89,7 @@ export default function ClientCard({ client }: { client: ClientData }) {
             {showProfileImage ? (
               <Image
                 src={photoUrl}
-                alt={`${client.name} profile photo`}
+                alt={t.common.profilePhoto(client.name)}
                 width={AVATAR_PX}
                 height={AVATAR_PX}
                 className="h-full w-full object-cover"
@@ -124,33 +129,35 @@ export default function ClientCard({ client }: { client: ClientData }) {
             {activity.totalInProgram > 0 ? (
               <>
                 <div className="text-xs text-muted-foreground mb-1">
-                  {activity.completedInProgram} of {activity.totalInProgram} workouts done
+                  {copy.workoutsDone(activity.completedInProgram, activity.totalInProgram)}
                 </div>
                 <ProgressBar current={activity.completedInProgram} total={activity.totalInProgram} />
               </>
             ) : (
-              <div className="text-xs text-muted-foreground mb-1">No program assigned</div>
+              <div className="text-xs text-muted-foreground mb-1">{copy.noProgramAssigned}</div>
             )}
           </div>
 
           {/* Stats */}
           <div className="space-y-1 text-xs">
             <div className="flex justify-between items-center gap-2">
-              <span className="text-muted-foreground">Last workout</span>
-              <span className="text-card-foreground">{formatLastWorkout(activity.lastWorkoutAt)}</span>
+              <span className="text-muted-foreground">{t.common.lastWorkout}</span>
+              <span className="text-card-foreground">{formatLastWorkout(activity.lastWorkoutAt, t.clientDetail, locale)}</span>
             </div>
             <div className="flex justify-between items-start gap-2">
-              <span className="text-muted-foreground whitespace-nowrap">Next workout</span>
+              <span className="text-muted-foreground whitespace-nowrap">{copy.nextWorkout}</span>
               <span className="text-card-foreground text-right">
-                {activity.nextWorkout
-                  ? `${activity.nextWorkout.inProgress ? "In progress: " : ""}${activity.nextWorkout.name}`
+                {activity.nextWorkout && nextName
+                  ? activity.nextWorkout.inProgress
+                    ? copy.inProgress(nextName)
+                    : nextName
                   : activity.totalInProgram > 0
-                    ? "Program complete"
+                    ? copy.programComplete
                     : "—"}
               </span>
             </div>
             <div className="flex justify-between items-center gap-2">
-              <span className="text-muted-foreground">Current body weight</span>
+              <span className="text-muted-foreground">{copy.bodyWeight}</span>
               <span className="text-card-foreground tabular-nums">
                 {client.weight !== null
                   ? `${client.weight} ${client.weightUnit || "kg"}`
@@ -160,7 +167,7 @@ export default function ClientCard({ client }: { client: ClientData }) {
             {client.goals && (
               <div className="flex items-start">
                 <div className="flex-1">
-                  <span className="text-muted-foreground">Goals: </span>
+                  <span className="text-muted-foreground">{copy.goals}</span>
                   <span className="text-card-foreground">{client.goals}</span>
                 </div>
               </div>
@@ -177,19 +184,19 @@ export default function ClientCard({ client }: { client: ClientData }) {
           href={`/clients/${client.id}?tab=workout-history`}
           className={cardLinkClass}
         >
-          Workout history
+          {copy.workoutHistory}
         </Link>
         <Link
           href={`/clients/${client.id}?tab=progress`}
           className={cardLinkClass}
         >
-          Progress
+          {copy.progress}
         </Link>
         <Link
           href={`/clients/${client.id}?tab=programs`}
           className={cardLinkClass}
         >
-          Programs
+          {copy.programs}
         </Link>
       </div>
 

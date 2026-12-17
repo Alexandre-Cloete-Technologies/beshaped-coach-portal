@@ -6,6 +6,7 @@ import { X, Upload, ImageIcon } from "lucide-react";
 import { listFilesWithUrls, uploadFile } from "@/lib/firebase";
 
 import { useToast } from "@/lib/toast";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 const ANATOMY_STORAGE_PATH = "videos/exercises/anatomy";
 
 function isMp4Url(nameOrUrl: string) {
@@ -21,9 +22,11 @@ interface AnatomyGifPickerProps {
 export default function AnatomyGifPicker({
   value,
   onChange,
-  label = "Anatomy Walkthrough",
+  label,
 }: AnatomyGifPickerProps) {
   const toast = useToast();
+  const t = useMessages();
+  const copy = t.anatomyPicker;
   const [isOpen, setIsOpen] = useState(false);
   const [gifs, setGifs] = useState<{ name: string; url: string }[]>([]);
   const [loading, setLoading] = useState(false);
@@ -37,7 +40,7 @@ export default function AnatomyGifPicker({
       setGifs(items.filter((item) => /\.(gif|mp4)$/i.test(item.name)));
     } catch (err) {
       console.error("Error loading anatomy GIFs:", err);
-      setError("Failed to load GIFs");
+      setError(copy.loadFailed);
       setGifs([]);
     } finally {
       setLoading(false);
@@ -61,7 +64,7 @@ export default function AnatomyGifPicker({
     const isGif = file.type === "image/gif";
     const isMp4 = file.type === "video/mp4";
     if (!isGif && !isMp4) {
-      toast.error("Please select a GIF or MP4 file.");
+      toast.error(copy.wrongType);
       return;
     }
 
@@ -75,7 +78,7 @@ export default function AnatomyGifPicker({
       setIsOpen(false);
     } catch (err) {
       console.error("Error uploading file:", err);
-      setError("Failed to upload. Please try again.");
+      setError(copy.uploadFailed);
     } finally {
       setUploading(false);
       e.target.value = "";
@@ -111,12 +114,12 @@ export default function AnatomyGifPicker({
                 className="w-16 h-16 object-cover rounded border border-border flex-shrink-0"
                 muted
                 playsInline
-                aria-label="Selected anatomy"
+                aria-label={copy.selected}
               />
             ) : (
               <Image
                 src={value}
-                alt="Selected anatomy"
+                alt={copy.selected}
                 width={64}
                 height={64}
                 unoptimized
@@ -124,7 +127,7 @@ export default function AnatomyGifPicker({
               />
             )}
             <span className="text-sm text-muted-foreground flex-1 truncate">
-              Click to change
+              {copy.change}
             </span>
           </>
         ) : (
@@ -133,7 +136,7 @@ export default function AnatomyGifPicker({
               <ImageIcon className="w-6 h-6 text-muted-foreground" />
             </div>
             <span className="text-sm text-muted-foreground">
-              Click to choose anatomy GIF
+              {copy.choose}
             </span>
           </>
         )}
@@ -145,11 +148,12 @@ export default function AnatomyGifPicker({
           <div className="bg-card rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col border border-border">
             <div className="flex items-center justify-between px-6 py-4 border-b border-border">
               <h2 className="text-lg font-semibold text-card-foreground">
-                Choose Anatomy GIF
+                {copy.title}
               </h2>
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
+                aria-label={t.common.close}
                 className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-accent transition-colors"
               >
                 <X className="w-4 h-4 text-muted-foreground" />
@@ -163,11 +167,11 @@ export default function AnatomyGifPicker({
 
               {loading ? (
                 <p className="text-sm text-muted-foreground py-8 text-center">
-                  Loading GIFs...
+                  {copy.loading}
                 </p>
               ) : gifs.length === 0 ? (
                 <p className="text-sm text-muted-foreground py-8 text-center">
-                  No GIFs yet. Upload one below.
+                  {copy.none}
                 </p>
               ) : (
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-3 mb-6">
@@ -220,7 +224,7 @@ export default function AnatomyGifPicker({
                   className="flex items-center gap-2 px-4 py-2 rounded-lg bg-action text-white text-sm font-medium hover:bg-action-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Upload className="w-4 h-4" />
-                  {uploading ? "Uploading..." : "Upload GIF or MP4"}
+                  {uploading ? copy.uploading : copy.upload}
                 </button>
                 {value && (
                   <button
@@ -228,7 +232,7 @@ export default function AnatomyGifPicker({
                     onClick={handleClear}
                     className="px-4 py-2 rounded-lg border border-border text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                   >
-                    Clear selection
+                    {copy.clear}
                   </button>
                 )}
               </div>

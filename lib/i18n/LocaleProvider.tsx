@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useState } from "react";
+import { useRouter } from "next/navigation";
 import { messages, type Locale, type Messages } from "./messages";
 
 const COOKIE = "beshaped-locale";
@@ -21,12 +22,15 @@ export function LocaleProvider({
   initialLocale: Locale;
   children: React.ReactNode;
 }) {
+  const router = useRouter();
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
 
   const setLocale = (next: Locale) => {
     document.cookie = `${COOKIE}=${next};path=/;max-age=${ONE_YEAR};samesite=lax`;
     document.documentElement.lang = next;
     setLocaleState(next);
+    // The browser-tab title and the "page not found" screen are made on the server from the cookie.
+    router.refresh();
   };
 
   return (

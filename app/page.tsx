@@ -22,6 +22,7 @@ import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { fetchScopedClients, fetchUserProgramsForClients, getDocsWhereIn } from "@/lib/coachScope";
 import { summarizeClientActivity } from "@/lib/clientActivity";
 import { profilePhotoUrl } from "@/lib/profilePhoto";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 import {
   getClientProfilePhotoUrl,
   setClientProfilePhotoUrl,
@@ -106,7 +107,9 @@ function matchesFilter(client: ClientData, filter: ClientFilter, now: number): b
 
 export default function Home() {
   const { uid, role } = useSignedInCoach();
-  const [clients, setClients] = useState<ClientData[]>([]);
+  const t = useMessages();
+  const copy = t.dashboard;
+  const [loadedClients, setClients] = useState<ClientData[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
@@ -249,6 +252,17 @@ export default function Home() {
     };
   }, [uid, role, reloadKey]);
 
+  // Stand-ins for missing names ("No Program", "Unknown User") are translated here, so switching language needs no reload.
+  const clients = useMemo(
+    () =>
+      loadedClients.map((c) => ({
+        ...c,
+        name: t.placeholders[c.name] ?? c.name,
+        currentProgram: t.placeholders[c.currentProgram] ?? c.currentProgram,
+      })),
+    [loadedClients, t]
+  );
+
   /** Only the first load shows a full grid skeleton; refetches keep existing cards (and browser-cached avatars) visible. */
   const showInitialLoadPlaceholder = loading && clients.length === 0;
 
@@ -256,16 +270,16 @@ export default function Home() {
     () =>
       (
         [
-          { value: "all", label: "All" },
-          { value: "active", label: "Trained this week" },
-          { value: "quiet", label: `No workout in ${QUIET_AFTER_DAYS}+ days` },
-          { value: "no-program", label: "No program" },
+          { value: "all", label: copy.filterAll },
+          { value: "active", label: copy.filterActive },
+          { value: "quiet", label: copy.filterQuiet(QUIET_AFTER_DAYS) },
+          { value: "no-program", label: copy.filterNoProgram },
         ] as const
       ).map((option) => ({
         ...option,
         count: clients.filter((client) => matchesFilter(client, option.value, now)).length,
       })),
-    [clients, now]
+    [clients, now, copy]
   );
 
   // Clients matching the search (name, program or goals) and the chosen filter
@@ -291,14 +305,14 @@ export default function Home() {
       <main className="lg:ml-[220px] min-h-screen">
         <div className="p-4 sm:p-6 lg:p-8">
           <PageHeader
-            title="Dashboard"
-            description="Your clients' progress at a glance"
+            title={copy.title}
+            description={copy.subtitle}
             actions={
               <>
                 <Button variant="outline" onClick={() => setAssignModalOpen(true)}>
-                  Assign program
+                  {t.common.assignProgram}
                 </Button>
-                <Button onClick={() => setIsModalOpen(true)}>Add client</Button>
+                <Button onClick={() => setIsModalOpen(true)}>{t.common.addClient}</Button>
               </>
             }
           />
@@ -308,7 +322,7 @@ export default function Home() {
             <SearchBar
               value={searchQuery}
               onChange={setSearchQuery}
-              placeholder="Search by name, program or goal…"
+              placeholder={copy.searchPlaceholder}
               filters={filterOptions}
               filter={filter}
               onFilterChange={setFilter}
@@ -319,7 +333,7 @@ export default function Home() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 mb-6">
             {showInitialLoadPlaceholder ? (
               <div className="col-span-full text-center py-12 text-muted-foreground">
-                Loading clients...
+                {t.common.loadingClients}
               </div>
             ) : filteredClients.length > 0 ? (
               <>
@@ -330,7 +344,7 @@ export default function Home() {
             ) : (
               <div className="col-span-full text-center py-12">
                 <p className="text-muted-foreground mb-2">
-                  {isFiltered ? "No clients match this search or filter" : "No clients yet"}
+                  {isFiltered ? copy.noMatch : t.common.noClientsYet}
                 </p>
                 {isFiltered && (
                   <button
@@ -340,7 +354,7 @@ export default function Home() {
                     }}
                     className="text-primary hover:underline text-sm"
                   >
-                    Show all clients
+                    {copy.showAll}
                   </button>
                 )}
               </div>

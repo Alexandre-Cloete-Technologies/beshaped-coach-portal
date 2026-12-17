@@ -1,3 +1,4 @@
+import type { Locale, Messages } from '@/lib/i18n/messages';
 import type { DocumentData } from 'firebase/firestore';
 
 /**
@@ -92,12 +93,17 @@ export function summarizeClientActivity(
   return { lastWorkoutAt, nextWorkout, completedInProgram, totalInProgram };
 }
 
-/** "Today", "Yesterday", "3 days ago", or a date for anything older than two weeks. */
-export function formatLastWorkout(at: Date | null, now: Date = new Date()): string {
-  if (!at) return 'Never';
+/** "Today", "Yesterday", "3 days ago", or a date for anything older than two weeks, in the portal's language. */
+export function formatLastWorkout(
+  at: Date | null,
+  copy: Pick<Messages['clientDetail'], 'never' | 'today' | 'yesterday' | 'daysAgo'>,
+  locale: Locale,
+  now: Date = new Date()
+): string {
+  if (!at) return copy.never;
   const days = daysBetween(at, now);
-  if (days <= 0) return 'Today';
-  if (days === 1) return 'Yesterday';
-  if (days <= RELATIVE_DAYS_LIMIT) return `${days} days ago`;
-  return at.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: at.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+  if (days <= 0) return copy.today;
+  if (days === 1) return copy.yesterday;
+  if (days <= RELATIVE_DAYS_LIMIT) return copy.daysAgo(days);
+  return at.toLocaleDateString(locale === 'af' ? 'af-ZA' : 'en-ZA', { day: 'numeric', month: 'short', year: at.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
 }

@@ -65,6 +65,9 @@ any Firestore/Storage work.
   (`nutritionDayLogs.eaten`) point at them. Optional fields are omitted, not null.
 - `createdBy` on programs/exercises is a literal (`"coach"` / `"admin"`), not a uid. On `workouts` it is the
   signed-in coach's uid, with `createdByRole` from the claim.
+- Language: every text a coach sees comes from `lib/i18n/messages.ts` (`en` and `af`, same keys) via `useMessages()`;
+  server components and page titles use `serverMessages()`. Muscle groups, muscles and equipment are stored in English
+  and only translated when shown (`workouts.groups`, `muscles`, `equipment`); stand-ins for missing names go through `placeholders`.
 
 ## Don't
 - Don't deploy or change Netlify settings without asking.

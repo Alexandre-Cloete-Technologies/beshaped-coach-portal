@@ -26,7 +26,7 @@ function PlanCard({ title, hint, actions, children }: { title: string; hint: str
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">{hint}</p>
         </div>
-        {actions && <div className="flex shrink-0 flex-wrap items-center gap-1">{actions}</div>}
+        {actions && <div className="-ml-2 flex flex-wrap items-center gap-1 sm:ml-0">{actions}</div>}
       </div>
       <div className="px-5 py-4">{children}</div>
     </section>
@@ -137,9 +137,9 @@ export function GuidelinesCard({
       }
     >
       {guidelines.length > 0 && (
-        <ul className="mb-4 space-y-3">
+        <ul className="mb-4 space-y-5 sm:space-y-3">
           {guidelines.map((g) => (
-            <li key={g.id} className="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)_auto] sm:items-start">
+            <li key={g.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-[10rem_minmax(0,1fr)_auto] sm:items-start">
               <input
                 value={g.title}
                 onChange={(e) => update(g.id, { title: e.target.value })}
@@ -153,7 +153,7 @@ export function GuidelinesCard({
                 onChange={(e) => update(g.id, { text: e.target.value })}
                 aria-label={g.title || copy.sectionTitle}
                 placeholder={copy.sectionTextPlaceholder}
-                className={textareaClass}
+                className={cn(textareaClass, "order-last col-span-2 sm:order-none sm:col-span-1")}
               />
               <button
                 type="button"
@@ -219,7 +219,7 @@ export function SupplementsCard({
       {supplements.length === 0 ? (
         <p className="mb-3 text-sm text-muted-foreground">{copy.noSupplements}</p>
       ) : (
-        <div className="mb-4 space-y-2">
+        <div className="mb-4 space-y-5 sm:space-y-2">
           <div className="hidden grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_8rem_minmax(0,1.2fr)_2.25rem] gap-2 sm:grid">
             <span className={labelClass}>{copy.supplement}</span>
             <span className={labelClass}>{copy.when}</span>
@@ -230,7 +230,7 @@ export function SupplementsCard({
           {supplements.map((s) => (
             <div
               key={s.id}
-              className="grid gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_8rem_minmax(0,1.2fr)_2.25rem] sm:items-center"
+              className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.25rem] gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_8rem_minmax(0,1.2fr)_2.25rem] sm:items-center"
             >
               <input
                 list={listId}
@@ -238,7 +238,7 @@ export function SupplementsCard({
                 onChange={(e) => update(s.id, { name: e.target.value })}
                 aria-label={copy.supplement}
                 placeholder={copy.supplement}
-                className={cn(inputClass, "font-medium")}
+                className={cn(inputClass, "order-1 col-span-2 font-medium sm:order-none sm:col-span-1")}
               />
               <input
                 list={timingListId}
@@ -246,27 +246,27 @@ export function SupplementsCard({
                 onChange={(e) => update(s.id, { timing: e.target.value })}
                 aria-label={copy.when}
                 placeholder={copy.when}
-                className={inputClass}
+                className={cn(inputClass, "order-3 sm:order-none")}
               />
               <input
                 value={s.dose ?? ""}
                 onChange={(e) => update(s.id, { dose: e.target.value })}
                 aria-label={copy.dose}
                 placeholder={copy.dosePlaceholder}
-                className={inputClass}
+                className={cn(inputClass, "order-4 col-span-2 sm:order-none sm:col-span-1")}
               />
               <input
                 value={s.note ?? ""}
                 onChange={(e) => update(s.id, { note: e.target.value })}
                 aria-label={copy.supplementNote}
                 placeholder={copy.supplementNote}
-                className={inputClass}
+                className={cn(inputClass, "order-5 col-span-3 sm:order-none sm:col-span-1")}
               />
               <button
                 type="button"
                 onClick={() => onChange(supplements.filter((x) => x.id !== s.id))}
                 aria-label={copy.removeSupplement(s.name || copy.supplement)}
-                className="flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="order-2 flex size-9 sm:order-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <X className="h-4 w-4" />
               </button>

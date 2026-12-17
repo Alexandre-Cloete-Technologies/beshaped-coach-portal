@@ -1,4 +1,5 @@
 import { getBackendFunctions, httpsCallable } from '@/lib/firebase/functions';
+import type { Messages } from '@/lib/i18n/messages';
 
 /**
  * Archiving and erasing clients through the backend callables (beshaped-backend `setClientArchived`,
@@ -23,17 +24,8 @@ export async function deleteClientPermanently(uid: string): Promise<{ deletedDoc
   return result.data;
 }
 
-const MESSAGES: Record<string, string> = {
-  'staff-only': 'Only coaches and admins can do this.',
-  'admin-only': 'Only an admin can permanently delete a client.',
-  'not-a-client': 'This account is a coach or admin, not a client.',
-  'not-your-client': 'This client is assigned to another coach.',
-  'client-not-found': 'This client no longer exists. Reload the list.',
-  'sign-in-required': 'Your session has ended. Sign in again.',
-};
-
-/** A message a coach can act on, from the callable's HttpsError message (its error code). */
-export function clientRemovalErrorMessage(error: unknown): string {
-  const message = (error as { message?: string } | null)?.message ?? '';
-  return MESSAGES[message] ?? 'Something went wrong. Please try again.';
+/** A message a coach can act on. The callable's HttpsError message is its error code. */
+export function clientRemovalErrorMessage(error: unknown, copy: Messages['clientsPage']['removalErrors']): string {
+  const code = (error as { message?: string } | null)?.message ?? '';
+  return (copy as Record<string, string>)[code] ?? copy.unknown;
 }

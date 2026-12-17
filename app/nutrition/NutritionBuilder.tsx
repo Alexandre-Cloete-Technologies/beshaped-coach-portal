@@ -516,7 +516,7 @@ function BuilderContent({
               onChange={(e) => setPlan((p) => ({ ...p, name: e.target.value }))}
               aria-label={copy.planName}
               placeholder={copy.untitled}
-              className="w-full max-w-xl bg-transparent py-0.5 text-4xl font-normal tracking-tight text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+              className="w-full max-w-xl bg-transparent py-0.5 text-2xl font-normal tracking-tight sm:text-4xl text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
             />
             <p className="mt-3 max-w-xl text-sm text-muted-foreground">
               {client
@@ -551,7 +551,7 @@ function BuilderContent({
 
           </div>
 
-          <div className="flex shrink-0 items-center gap-3 self-start md:self-auto">
+          <div className="flex flex-wrap items-center gap-3 self-start md:shrink-0 md:self-auto">
             <span
               className={`flex items-center gap-1.5 text-sm ${isDirty ? "text-foreground" : "text-muted-foreground"}`}
               aria-live="polite"
@@ -579,7 +579,7 @@ function BuilderContent({
         </div>
 
         {/* Totals sit beside the meals once there are some; until then the plan uses the full width. */}
-        <div className={`grid grid-cols-1 items-start gap-6 ${hasMeals ? "lg:grid-cols-[minmax(0,1fr)_300px]" : ""}`}>
+        <div className={`grid grid-cols-1 items-start gap-6 ${hasMeals ? "xl:grid-cols-[minmax(0,1fr)_300px]" : ""}`}>
           <div className="space-y-4">
             <ClientMessageCard
               value={plan.clientMessage}
@@ -686,7 +686,7 @@ function BuilderContent({
             />
           </div>
           {hasMeals && (
-            <div className="space-y-4 lg:sticky lg:top-8">
+            <div className="space-y-4 xl:sticky xl:top-8">
               <MacroSummary totals={totals} mealCount={meals.length} goals={activeDay.goals} />
               {Math.abs(dayRange.max.calories - dayRange.min.calories) >= 0.5 && (
                 <p className="px-1 text-xs tabular-nums text-muted-foreground">

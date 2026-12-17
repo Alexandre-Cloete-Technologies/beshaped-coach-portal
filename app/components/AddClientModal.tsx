@@ -9,6 +9,7 @@ import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { assignProgramToClient } from "@/lib/programAssignment";
 
 import { useToast } from "@/lib/toast";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 interface AddClientModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -17,13 +18,15 @@ interface AddClientModalProps {
 
 export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddClientModalProps) {
   const toast = useToast();
+  const t = useMessages();
+  const copy = t.addClient;
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [programs, setPrograms] = useState<{id: string; name: string}[]>([]);
   const [loadingPrograms, setLoadingPrograms] = useState(true);
   const { uid: coachUid, role: coachRole } = useSignedInCoach();
   // Admin only: staff accounts a new client can be assigned to. A coach always assigns to themselves.
-  const [coaches, setCoaches] = useState<{ id: string; name: string }[]>([]);
+  const [coaches, setCoaches] = useState<{ id: string; name: string; email: string; isAdmin: boolean }[]>([]);
 
   const [formData, setFormData] = useState({
     username: "",
@@ -68,12 +71,7 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
           staffSnapshot.docs.map((d) => {
             const data = d.data();
             const name = data.displayName || data.username || data.email || "Unnamed coach";
-            // Role and email too: staff names in `users` aren't reliable (e.g. a coach named "Admin").
-            const details = [data.role === "admin" ? "Admin" : "Coach", d.id === coachUid ? "you" : null]
-              .filter(Boolean)
-              .join(", ");
-            const email = data.email && data.email !== name ? ` · ${data.email}` : "";
-            return { id: d.id, name: `${name} (${details})${email}` };
+            return { id: d.id, name, email: data.email || "", isAdmin: data.role === "admin" };
           })
         );
       } catch (error) {
@@ -87,6 +85,13 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
       cancelled = true;
     };
   }, [coachRole, coachUid]);
+
+  /** Role and email too: staff names in `users` aren't reliable (e.g. a coach named "Admin"). */
+  const coachLabel = (coach: (typeof coaches)[number]) => {
+    const details = [coach.isAdmin ? t.admin : t.coach, coach.id === coachUid ? copy.you : null].filter(Boolean).join(", ");
+    const email = coach.email && coach.email !== coach.name ? ` · ${coach.email}` : "";
+    return `${t.placeholders[coach.name] ?? coach.name} (${details})${email}`;
+  };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
@@ -175,7 +180,7 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
       onClose();
     } catch (error) {
       console.error("Error adding client:", error);
-      toast.error("Failed to add client. Please try again.");
+      toast.error(copy.failed);
     } finally {
       setLoading(false);
     }
@@ -184,16 +189,17 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-      <div className="bg-card rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden border border-border">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+      <div className="bg-card rounded-2xl shadow-2xl flex max-h-full w-full max-w-3xl flex-col overflow-hidden border border-border">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-border">
           <div>
-            <h2 className="text-lg font-semibold text-card-foreground">Add a client</h2>
-            <p className="text-xs text-muted-foreground mt-0.5">They sign in to the BeShaped app with this email and password</p>
+            <h2 className="text-lg font-semibold text-card-foreground">{copy.title}</h2>
+            <p className="text-xs text-muted-foreground mt-0.5">{copy.subtitle}</p>
           </div>
           <button
             onClick={onClose}
+            aria-label={t.common.close}
             className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-accent transition-colors"
           >
             <X className="w-4 h-4 text-muted-foreground" />
@@ -201,12 +207,12 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="px-6 py-6">
-          <div className="grid grid-cols-2 gap-x-5 gap-y-5">
+        <form onSubmit={handleSubmit} className="min-h-0 overflow-y-auto px-6 py-6">
+          <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2">
             {/* Full name (saved as displayName and username) */}
             <div>
               <label className="block text-xs font-medium text-card-foreground mb-2">
-                Full name *
+                {copy.fullName}
               </label>
               <input
                 type="text"
@@ -215,14 +221,14 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
                 onChange={handleInputChange}
                 required
                 className="w-full h-11 px-3 rounded-lg border border-border bg-card text-sm text-card-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all"
-                placeholder="Jane Doe"
+                placeholder={copy.namePlaceholder}
               />
             </div>
 
             {/* Email */}
             <div>
               <label className="block text-xs font-medium text-card-foreground mb-2">
-                Email *
+                {copy.email}
               </label>
               <input
                 type="email"
@@ -238,7 +244,7 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
             {/* Password */}
             <div>
               <label className="block text-xs font-medium text-card-foreground mb-2">
-                Password *
+                {copy.password}
               </label>
               <div className="relative">
                 <input
@@ -249,13 +255,13 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
                   required
                   minLength={6}
                   className="w-full h-11 px-3 pr-10 rounded-lg border border-border bg-card text-sm text-card-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all"
-                  placeholder="Min 6 characters"
+                  placeholder={copy.passwordPlaceholder}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-muted-foreground hover:text-foreground rounded transition-colors"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  aria-label={showPassword ? copy.hidePassword : copy.showPassword}
                 >
                   {showPassword ? (
                     <EyeOff className="w-4 h-4" />
@@ -269,7 +275,7 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
             {/* Phone Number */}
             <div>
               <label className="block text-xs font-medium text-card-foreground mb-2">
-                Phone number
+                {copy.phone}
               </label>
               <input
                 type="tel"
@@ -286,7 +292,7 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
               <>
                 <div>
                   <label className="block text-xs font-medium text-card-foreground mb-2">
-                    Coach
+                    {t.coach}
                   </label>
                   <select
                     name="assignedCoach"
@@ -295,37 +301,37 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
                     className="w-full h-11 px-3 rounded-lg border border-border bg-card text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all appearance-none"
                   >
                     {!coaches.some((coach) => coach.id === coachUid) && (
-                      <option value={coachUid}>Me</option>
+                      <option value={coachUid}>{copy.me}</option>
                     )}
                     {coaches.map((coach) => (
                       <option key={coach.id} value={coach.id}>
-                        {coach.name}
+                        {coachLabel(coach)}
                       </option>
                     ))}
                   </select>
                 </div>
-                <div />
+                <div className="hidden sm:block" />
               </>
             )}
 
             {/* Goals */}
             <div>
               <label className="block text-xs font-medium text-card-foreground mb-2">
-                Goals
+                {copy.goals}
               </label>
               <textarea
                 name="goals"
                 value={formData.goals}
                 onChange={(e) => setFormData(prev => ({ ...prev, goals: e.target.value }))}
                 className="w-full h-28 px-3 py-2 rounded-lg border border-border bg-card text-sm text-card-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all resize-none"
-                placeholder="e.g. Lose 5kg, Improve squat form..."
+                placeholder={copy.goalsPlaceholder}
               />
             </div>
 
             {/* Training Program */}
             <div>
               <label className="block text-xs font-medium text-card-foreground mb-2">
-                Program
+                {copy.program}
               </label>
               <select
                 name="currentProgram"
@@ -334,10 +340,10 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
                 disabled={loadingPrograms && programs.length === 0}
                 className="w-full h-11 px-3 rounded-lg border border-border bg-card text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-all appearance-none"
               >
-                <option value="">Select a Program</option>
+                <option value="">{copy.selectProgram}</option>
                 {programs.map((program) => (
                   <option key={program.id} value={program.id}>
-                    {program.name}
+                    {t.placeholders[program.name] ?? program.name}
                   </option>
                 ))}
               </select>
@@ -350,23 +356,23 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
           <button
             type="button"
             onClick={resetForm}
-            className="h-10 px-4 rounded-lg text-xs text-muted-foreground font-medium hover:text-card-foreground hover:bg-accent transition-colors"
+            className="whitespace-nowrap h-10 px-4 rounded-lg text-xs text-muted-foreground font-medium hover:text-card-foreground hover:bg-accent transition-colors"
           >
-            Reset
+            {copy.reset}
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="h-10 px-4 rounded-lg border border-border bg-card text-xs text-card-foreground font-medium hover:bg-accent transition-colors"
+            className="whitespace-nowrap h-10 px-4 rounded-lg border border-border bg-card text-xs text-card-foreground font-medium hover:bg-accent transition-colors"
           >
-            Cancel
+            {t.common.cancel}
           </button>
           <button
             onClick={handleSubmit}
             disabled={loading || !formData.username || !formData.email || !formData.password || formData.password.length < 6}
-            className="h-10 px-5 rounded-lg bg-action text-white text-xs font-medium hover:bg-action-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="whitespace-nowrap h-10 px-5 rounded-lg bg-action text-white text-xs font-medium hover:bg-action-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {loading ? "Adding…" : "Add client"}
+            {loading ? copy.adding : t.common.addClient}
           </button>
         </div>
       </div>

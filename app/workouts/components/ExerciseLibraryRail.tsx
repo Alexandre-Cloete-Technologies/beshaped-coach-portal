@@ -156,6 +156,7 @@ function LibraryItem({
   onAdd: (ex: Exercise) => void;
 }) {
   const copy = useMessages().workouts;
+  const equipment = useMessages().equipment;
   return (
     <li
       draggable
@@ -169,7 +170,7 @@ function LibraryItem({
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-card-foreground">{exercise.name}</p>
         <p className="truncate text-xs text-muted-foreground">
-          {copy.groups[exercise.muscleGroup] ?? exercise.muscleGroup} · {exercise.equipment}
+          {copy.groups[exercise.muscleGroup] ?? exercise.muscleGroup} · {equipment[exercise.equipment] ?? exercise.equipment}
         </p>
       </div>
       {added > 0 && (

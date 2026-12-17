@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, AlertCircle, Info, X } from "lucide-react";
+import { useMessages } from "@/lib/i18n/LocaleProvider";
 
 /**
  * Small, non-blocking notifications for the whole portal (instead of the browser's alert()). Wrap the app in
@@ -32,6 +33,7 @@ const STYLE: Record<ToastKind, { icon: typeof Info; iconClass: string }> = {
 };
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const t9n = useMessages().common;
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const nextId = useRef(1);
   const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
@@ -89,7 +91,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => dismiss(t.id)}
-                aria-label="Dismiss"
+                aria-label={t9n.dismiss}
                 className="-mr-1 rounded p-0.5 opacity-70 hover:opacity-100"
               >
                 <X className="h-4 w-4" />

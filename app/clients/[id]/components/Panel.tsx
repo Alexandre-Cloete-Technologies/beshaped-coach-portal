@@ -9,6 +9,7 @@ export default function Panel({
   title,
   description,
   action,
+  wideAction = false,
   children,
   className,
   bodyClassName,
@@ -16,18 +17,25 @@ export default function Panel({
   title: ReactNode;
   description?: ReactNode;
   action?: ReactNode;
+  /** For a control with inputs: on phones it goes on its own line under the title. */
+  wideAction?: boolean;
   children?: ReactNode;
   className?: string;
   bodyClassName?: string;
 }) {
   return (
     <section className={cn("rounded-xl border border-border bg-card shadow-sm", className)}>
-      <header className="flex items-start justify-between gap-4 px-5 pt-4">
+      <header
+        className={cn(
+          "flex justify-between gap-4 px-5 pt-4",
+          wideAction ? "flex-col gap-y-3 sm:flex-row sm:items-start" : "items-start"
+        )}
+      >
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-foreground">{title}</h2>
           {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
         </div>
-        {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+        {action && <div className={cn("flex items-center gap-2", wideAction ? "min-w-0 sm:shrink-0" : "shrink-0")}>{action}</div>}
       </header>
       <div className={cn("px-5 pb-5 pt-4", bodyClassName)}>{children}</div>
     </section>
