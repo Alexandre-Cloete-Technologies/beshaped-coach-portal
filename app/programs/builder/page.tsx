@@ -41,7 +41,6 @@ export default function ProgramBuilderPage() {
     try {
       await addDoc(collection(db, "programs"), {
         ...toFirestorePayload(data),
-        daysPerWeek: 7,
         difficulty: "intermediate",
         coverImage: "",
         createdBy: "coach",

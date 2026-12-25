@@ -1,6 +1,7 @@
 import {
   doc,
   DocumentReference,
+  getDocFromServer,
   runTransaction,
   where,
   type DocumentData,
@@ -25,6 +26,53 @@ import type { ProgramFormData } from "./useProgramEditor";
 
 const slotsByKey = (program: ProgramFormData): Map<string, ProgramWorkoutSlot> =>
   new Map(buildProgramWorkoutSlots(program).map((slot) => [slot.key, slot]));
+
+/** Workout days that were in the program before the save and aren't any more (deleted, shortened, cleared or moved). */
+const removedSlots = (previous: ProgramFormData, updated: ProgramFormData): ProgramWorkoutSlot[] => {
+  const kept = slotsByKey(updated);
+  return Array.from(slotsByKey(previous).values()).filter((slot) => !kept.has(slot.key));
+};
+
+/** Started, completed or skipped: a log the sync keeps when its day leaves the program. */
+const isLogged = (log: DocumentData): boolean => log.status !== "to-be-completed" || Boolean(log.timeStartedAt);
+
+export interface AffectedClient {
+  id: string;
+  name: string;
+  /** Workouts on removed days that they already started, finished or skipped. */
+  workouts: number;
+}
+
+/**
+ * The signed-in coach's clients (all for an admin, archived ones too, like the sync) who already logged workouts on
+ * days this save would remove; most workouts first. Those logs stay in the client's history but no longer belong to
+ * a program day. Reads only, and only when days are removed. Throws when offline, so a save can't skip the check.
+ */
+export const findLoggedClientsOnRemovedDays = async (
+  previousProgram: ProgramFormData,
+  updatedProgram: ProgramFormData,
+  programRef: DocumentReference,
+  scope: CoachScope
+): Promise<AffectedClient[]> => {
+  const removed = removedSlots(previousProgram, updatedProgram);
+  if (removed.length === 0) return [];
+
+  await getDocFromServer(programRef);
+  const clientDocs = await fetchScopedClients(scope, { includeArchived: true });
+  const logDocs = await getDocsWhereIn("workoutLogs", "userId", clientDocs.map((d) => d.id), [
+    where("programId", "==", programRef.id),
+  ]);
+  const logged = new Set(logDocs.filter((d) => isLogged(d.data())).map((d) => d.id));
+
+  return clientDocs
+    .map((d) => ({
+      id: d.id,
+      name: d.data().displayName || d.data().username || "Unknown User",
+      workouts: removed.filter((slot) => logged.has(slotWorkoutLogId(d.id, programRef.id, slot))).length,
+    }))
+    .filter((c) => c.workouts > 0)
+    .sort((a, b) => b.workouts - a.workouts || a.name.localeCompare(b.name));
+};
 
 // phaseNumber is included: deleting an earlier phase moves a day's position but not its phaseId (or doc id).
 const slotContent = (slot: ProgramWorkoutSlot): string =>
@@ -118,9 +166,7 @@ export const syncWorkoutLogsForProgramChange = async (
       const before = previousSlots.get(slot.key);
       return { slot, inProgram: true, contentChanged: !before || slotContent(before) !== slotContent(slot) };
     }),
-    ...Array.from(previousSlots.values())
-      .filter((slot) => !updatedSlots.has(slot.key))
-      .map((slot) => ({ slot, inProgram: false, contentChanged: true })),
+    ...removedSlots(previousProgram, updatedProgram).map((slot) => ({ slot, inProgram: false, contentChanged: true })),
   ];
 
   try {

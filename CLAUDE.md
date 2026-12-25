@@ -46,7 +46,8 @@ any Firestore/Storage work.
   stable and never be reused), the same rule as the mobile app, so the
   app fills the seeded slot. Seeding and the program-edit sync (`workoutLogSync.ts`) only create missing days,
   refresh scheduled ones, keep logged sets on started ones and never touch completed or skipped logs
-  (workoutLogs data contract). Logs use `timeStartedAt`/`timeCompletedAt`.
+  (workoutLogs data contract). Saving an edit that removes days with started, completed or skipped logs asks first
+  (`findLoggedClientsOnRemovedDays`). Logs use `timeStartedAt`/`timeCompletedAt`.
 - `AddClientModal` creates the Auth user via `createAccountForClient` (`lib/firebase/auth.ts`): a throwaway
   Firebase app with in-memory persistence, so the coach stays signed in; the `users` doc is written as the coach,
   and the Auth user is deleted again if that write fails. It creates clients only (`role: "client"`); staff
