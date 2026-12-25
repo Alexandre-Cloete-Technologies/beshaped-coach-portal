@@ -190,16 +190,18 @@ export default function ClientsPage() {
           programName = data.currentProgram;
           programKey = programName === "No Program" ? null : `name:${programName}`;
         } else if (typeof data.currentProgram === 'object' && data.currentProgram.path) {
-          // It's a reference
-          programKey = data.currentProgram.id;
+          // It's a reference; one to a deleted program counts as no program
           try {
             const programDoc = await getDoc(data.currentProgram);
             if (programDoc.exists()) {
+              programKey = programDoc.id;
               const programData = programDoc.data() as ProgramDoc;
               programName = programData.name || programData.programName || "Unknown Program";
             }
           } catch (err) {
             console.error("Error fetching program name:", err);
+            programName = "Unknown Program";
+            programKey = data.currentProgram.id;
           }
         }
       }
