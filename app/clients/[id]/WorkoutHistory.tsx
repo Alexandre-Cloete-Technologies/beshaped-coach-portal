@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ChevronDown, ChevronLeft, ChevronRight, Dumbbell, Loader2, Search, X } from "lucide-react";
+import { matchesSearch } from "@/lib/exerciseSearch";
 import { useMessages } from "@/lib/i18n/LocaleProvider";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "./components/Panel";
@@ -74,16 +75,14 @@ export default function WorkoutHistory({ workoutLogs }: { workoutLogs: Logs }) {
     return map;
   }, [sessions]);
 
-  const query = search.trim().toLowerCase();
+  const query = search.trim();
   const { title, list } = useMemo(() => {
     if (query) {
       return {
-        title: copy.searchResults(search.trim()),
+        title: copy.searchResults(query),
         list: sessions.filter(
           (s) =>
-            s.workoutName.toLowerCase().includes(query) ||
-            s.programName.toLowerCase().includes(query) ||
-            s.exercises.some((e) => e.name.toLowerCase().includes(query))
+            matchesSearch(query, [s.workoutName, s.programName]) || s.exercises.some((e) => matchesSearch(query, [e.name]))
         ),
       };
     }
@@ -103,7 +102,7 @@ export default function WorkoutHistory({ workoutLogs }: { workoutLogs: Logs }) {
       title: f.monthYear(month),
       list: sessions.filter((s) => s.day!.getFullYear() === month.getFullYear() && s.day!.getMonth() === month.getMonth()),
     };
-  }, [query, search, period, selected, month, sessions, f, copy]);
+  }, [query, period, selected, month, sessions, f, copy]);
 
   const monthCounts = useMemo(() => {
     const inMonth = sessions.filter(

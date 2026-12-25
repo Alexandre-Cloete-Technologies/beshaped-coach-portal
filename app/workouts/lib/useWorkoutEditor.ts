@@ -14,6 +14,7 @@ import { db } from "@/lib/firebase";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { useLeaveGuard } from "@/lib/useLeaveGuard";
 import { useToast } from "@/lib/toast";
+import { matchesExercise } from "@/lib/exerciseSearch";
 import { useMessages } from "@/lib/i18n/LocaleProvider";
 import { Exercise, exerciseGroupFromDoc } from "./exercise";
 import { canEditWorkout } from "./ownership";
@@ -91,6 +92,7 @@ function exerciseFromDoc(id: string, data: Record<string, unknown>): Exercise {
     id,
     name: (data.name as string) || "Unnamed Exercise",
     muscleGroup: exerciseGroupFromDoc(data),
+    musclesInvolved: [data.musclesInvolved, data.primaryMuscles].find((m): m is string[] => Array.isArray(m)) ?? [],
     equipment: (data.equipment as string) || "None",
     difficulty: (data.difficulty as Exercise["difficulty"]) || "intermediate",
   };
@@ -106,6 +108,7 @@ export function useWorkoutEditor({
   const toast = useToast();
   const copy = useMessages().workouts;
   const equipmentLabels = useMessages().equipment;
+  const muscleLabels = useMessages().muscles;
   const router = useRouter();
   const { uid, role } = useSignedInCoach();
   const isEditing = Boolean(existingWorkoutId);
@@ -198,23 +201,14 @@ export function useWorkoutEditor({
   const saveBlocked = isEditing && baseline === null;
 
   const filteredLibrary = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     const hasCategoryFilter = selectedCategories.size > 0;
     return library.filter((ex) => {
       if (hasCategoryFilter && !selectedCategories.has(ex.muscleGroup)) {
         return false;
       }
-      if (!q) return true;
-      return (
-        ex.name.toLowerCase().includes(q) ||
-        ex.muscleGroup.toLowerCase().includes(q) ||
-        ex.equipment.toLowerCase().includes(q) ||
-        // The words on screen too, when the portal is in Afrikaans
-        (copy.groups[ex.muscleGroup] ?? "").toLowerCase().includes(q) ||
-        (equipmentLabels[ex.equipment] ?? "").toLowerCase().includes(q)
-      );
+      return matchesExercise(searchQuery, ex, { groups: copy.groups, equipment: equipmentLabels, muscles: muscleLabels });
     });
-  }, [library, searchQuery, selectedCategories, copy, equipmentLabels]);
+  }, [library, searchQuery, selectedCategories, copy, equipmentLabels, muscleLabels]);
 
   const libraryCategoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
