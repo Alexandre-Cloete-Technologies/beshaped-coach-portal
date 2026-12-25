@@ -1,15 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { RotateCcw } from "lucide-react";
-import { collection, getDocs, query, where } from "firebase/firestore";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, Pencil, RotateCcw, Save } from "lucide-react";
 import Sidebar from "../components/Sidebar";
 import PageHeader from "../components/PageHeader";
 import ConfirmModal from "../components/ConfirmModal";
 import FormSection from "../components/FormSection";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { db } from "@/lib/firebase";
+import { useToast } from "@/lib/toast";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { fetchScopedClients } from "@/lib/coachScope";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
@@ -18,9 +17,11 @@ import MeasureField from "./components/MeasureField";
 import PhotoSlots, { emptyPosePhotos, type PosePhotos } from "./components/PhotoSlots";
 import AssessmentSummary, { type SectionProgress } from "./components/AssessmentSummary";
 import AssessmentDateField from "./components/AssessmentDateField";
+import AssessmentHistory from "./components/AssessmentHistory";
 import {
   CIRCUMFERENCE_KEYS,
   LIMB_ROWS,
+  PHOTO_POSES,
   SKINFOLD_SITES,
   TORSO_FIELDS,
   countFilled,
@@ -38,29 +39,29 @@ import {
   type ClientDraft,
   type DraftStore,
 } from "./lib/drafts";
+import {
+  AssessmentConflict,
+  MAX_OBSERVATIONS,
+  circumferenceField,
+  deleteAssessment,
+  listAssessments,
+  saveAssessment,
+  skinfoldField,
+  toDraft,
+  toMeasurements,
+  type AssessmentRecord,
+} from "./lib/store";
 
 const localToday = () => localDateString(new Date());
 
-/** When the client's newest assessment was made, or null if they have none. */
-async function loadLastAssessmentDate(userId: string): Promise<Date | null> {
-  const snapshot = await getDocs(query(collection(db, "assessments"), where("userId", "==", userId)));
-  if (snapshot.empty) return null;
-  const newest = snapshot.docs.sort((a, b) => {
-    const aTime = a.data().createdAt?.toMillis?.() ?? 0;
-    const bTime = b.data().createdAt?.toMillis?.() ?? 0;
-    return bTime - aTime;
-  })[0];
-  const createdAt = newest.data().createdAt;
-  if (createdAt?.toDate) return createdAt.toDate();
-  if (createdAt) return new Date(createdAt);
-  return null;
-}
+type View = "form" | "history";
 
 export default function AssessmentPage() {
   const { uid, role } = useSignedInCoach();
   const { locale } = useLocale();
   const t = useMessages();
   const copy = t.assessment;
+  const toast = useToast();
   const [loadedClients, setClients] = useState<PickerClient[]>([]);
   // Stand-ins for a missing name or email, in the portal's language.
   const clients = useMemo(
@@ -68,14 +69,23 @@ export default function AssessmentPage() {
     [loadedClients, t]
   );
   const [loadingClients, setLoadingClients] = useState(true);
-  // Last assessment date, tagged with the client it was looked up for; another client means still loading.
-  const [lastAssessment, setLastAssessment] = useState<{ clientId: string; date: Date | null } | null>(null);
+  // Saved assessments, tagged with the client they were loaded for; another client means still loading.
+  // `records` is null when loading failed.
+  const [history, setHistory] = useState<{ clientId: string; records: AssessmentRecord[] | null } | null>(null);
+  const [view, setView] = useState<View>("form");
 
   // Every client's draft (read once; protected pages only render in the browser, after sign-in).
   const [store, setStore] = useState<DraftStore>(() => readDraftStore(uid, localToday()));
   // Photos per client for this visit only: File objects can't be stored in the browser's storage.
   const [photosByClient, setPhotosByClient] = useState<Record<string, PosePhotos>>({});
   const [confirmClear, setConfirmClear] = useState(false);
+  const [toDelete, setToDelete] = useState<AssessmentRecord | null>(null);
+  // A saved assessment to open for correcting, waiting for the coach's OK to drop the draft in its place.
+  const [toEdit, setToEdit] = useState<AssessmentRecord | null>(null);
+  const [saving, setSaving] = useState(false);
+  const saveStarted = useRef(false); // a second click can come before the button is disabled
+  // Out-of-range values are only marked once the coach tries to save.
+  const [showProblems, setShowProblems] = useState(false);
 
   const selectedClientId = store.selectedClientId;
   const draftKey = selectedClientId || NO_CLIENT;
@@ -97,6 +107,7 @@ export default function AssessmentPage() {
    * (if that client has no draft yet), since that's the usual order: measure, then pick who it was.
    */
   const selectClient = (clientId: string) => {
+    setShowProblems(false);
     const unassigned = store.drafts[NO_CLIENT];
     const carryOver =
       !store.selectedClientId && unassigned !== undefined && !isEmptyDraft(unassigned) && !store.drafts[clientId];
@@ -143,27 +154,27 @@ export default function AssessmentPage() {
 
   // A draft may name a client from before scoping; only look up clients in this coach's set.
   const selectedInScope = clients.some((c) => c.id === selectedClientId);
-  const lookUpLastAssessment = Boolean(selectedClientId && selectedInScope);
-  const loadingLastAssessment = lookUpLastAssessment && lastAssessment?.clientId !== selectedClientId;
-  const lastAssessmentDate =
-    lookUpLastAssessment && lastAssessment?.clientId === selectedClientId ? lastAssessment.date : null;
+  const hasClient = Boolean(selectedClientId && selectedInScope);
+  const loadedHistory = hasClient && history?.clientId === selectedClientId ? history : null;
+  const records = loadedHistory?.records ?? null;
+  const lastAssessmentDate = records?.length ? parseLocalDate(records[0].date) : null;
+
+  // Only the newest load may set the history, so a slow answer for another client can't replace it.
+  const loadCount = useRef(0);
+  const loadHistory = useCallback(async (clientId: string) => {
+    const load = ++loadCount.current;
+    let loaded: AssessmentRecord[] | null = null;
+    try {
+      loaded = await listAssessments(clientId);
+    } catch (err) {
+      console.error("Error loading assessments:", err);
+    }
+    if (load === loadCount.current) setHistory({ clientId, records: loaded });
+  }, []);
 
   useEffect(() => {
-    if (!selectedClientId || !selectedInScope) return;
-    let cancelled = false;
-    const clientId = selectedClientId;
-    loadLastAssessmentDate(clientId)
-      .then((date) => {
-        if (!cancelled) setLastAssessment({ clientId, date });
-      })
-      .catch((err) => {
-        console.error("Error fetching last assessment:", err);
-        if (!cancelled) setLastAssessment({ clientId, date: null });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedClientId, selectedInScope]);
+    if (hasClient) void loadHistory(selectedClientId);
+  }, [hasClient, selectedClientId, loadHistory]);
 
   /** Clients (in this coach's list) who have measurements typed but not saved. */
   const draftClientIds = useMemo(
@@ -188,7 +199,7 @@ export default function AssessmentPage() {
   const basicsFilled = countFilled([form.sex, form.age, form.height, form.weight]);
   const circumferencesFilled = countFilled(Object.values(form.circumferences));
   const skinfoldsFilled = countFilled(skinfoldValues);
-  const photosFilled = Object.values(photos).filter(Boolean).length;
+  const photosFilled = PHOTO_POSES.filter(({ key }) => photos[key] || form.savedPhotos[key]).length;
 
   const sections: SectionProgress[] = [
     { id: "basics", label: copy.basics, filled: basicsFilled, total: 4 },
@@ -202,19 +213,85 @@ export default function AssessmentPage() {
     updateForm({ circumferences: { ...form.circumferences, [key]: value } });
   const setSkinfold = (site: string) => (value: string) => updateForm({ skinfolds: { ...form.skinfolds, [site]: value } });
 
-  /** Clears the selected client's draft and photos; other clients' drafts stay. */
-  const clearForm = () => {
+  const { problems } = useMemo(() => toMeasurements(form), [form]);
+  const errorFor = (field: string) => {
+    const range = showProblems ? problems[field] : undefined;
+    return range ? copy.useRange(range[0], range[1]) : undefined;
+  };
+
+  /** Puts another draft (or none) in place of a client's draft and photos; other clients' drafts stay. */
+  const replaceDraft = (key: string, draft: ClientDraft | null) => {
+    setShowProblems(false);
     setStore((s) => {
-      const key = s.selectedClientId || NO_CLIENT;
       const rest = Object.fromEntries(Object.entries(s.drafts).filter(([k]) => k !== key));
-      return { ...s, drafts: rest };
+      return { ...s, drafts: draft ? { ...rest, [key]: draft } : rest };
     });
     setPhotosByClient((p) => {
       const rest = { ...p };
-      delete rest[draftKey];
+      delete rest[key];
       return rest;
     });
   };
+  const clearForm = () => replaceDraft(draftKey, null);
+
+  const save = async () => {
+    if (saveStarted.current) return;
+    if (!hasClient) {
+      toast.error(copy.chooseClientFirst);
+      return;
+    }
+    if (Object.keys(problems).length) {
+      setShowProblems(true);
+      toast.error("date" in problems ? copy.checkDate : copy.checkValues);
+      return;
+    }
+    const clientId = selectedClientId;
+    saveStarted.current = true;
+    setSaving(true);
+    try {
+      await saveAssessment({ userId: clientId, draft: form, photos, author: { uid, role } });
+      replaceDraft(clientId, null);
+      toast.success(copy.saved);
+      // Loaded before it shows: the old list may name photos that were just replaced.
+      await loadHistory(clientId);
+      setView("history");
+    } catch (err) {
+      console.error("Error saving assessment:", err);
+      toast.error(err instanceof AssessmentConflict ? copy.saveConflict : copy.saveFailed);
+    } finally {
+      saveStarted.current = false;
+      setSaving(false);
+    }
+  };
+
+  const startEdit = (record: AssessmentRecord) => {
+    replaceDraft(record.userId, toDraft(record));
+    setView("form");
+  };
+
+  const removeRecord = async (record: AssessmentRecord) => {
+    try {
+      await deleteAssessment(record);
+    } catch (err) {
+      toast.error(copy.deleteFailed);
+      throw err;
+    }
+    // A correction of a deleted assessment has nothing left to correct.
+    if (store.drafts[record.userId]?.id === record.id) replaceDraft(record.userId, null);
+    toast.success(copy.deleted);
+    await loadHistory(record.userId);
+  };
+
+  const dayOf = (date: string) => {
+    const d = parseLocalDate(date);
+    return d ? formatDate(d, locale) : date;
+  };
+  const saveButton = (
+    <Button onClick={() => void save()} disabled={saving || formIsEmpty}>
+      {saving ? <Loader2 className="animate-spin" /> : <Save />}
+      {saving ? copy.saving : form.editing ? copy.saveChanges : copy.save}
+    </Button>
+  );
 
   const selectedName = clients.find((c) => c.id === selectedClientId)?.name ?? null;
 
@@ -228,15 +305,23 @@ export default function AssessmentPage() {
             title={copy.title}
             description={copy.description}
             actions={
-              <Button variant="outline" onClick={() => setConfirmClear(true)} disabled={formIsEmpty}>
-                <RotateCcw />
-                {copy.clearForm}
-              </Button>
+              view === "form" && (
+                <>
+                  <Button variant="outline" onClick={() => setConfirmClear(true)} disabled={formIsEmpty || saving}>
+                    <RotateCcw />
+                    {form.editing ? copy.cancelEdit : copy.clearForm}
+                  </Button>
+                  {saveButton}
+                </>
+              )
             }
           />
 
           {/* Who and when */}
-          <div className="mb-6 grid gap-4 rounded-xl border border-border bg-card p-5 shadow-sm md:grid-cols-[minmax(0,1fr)_14rem] lg:grid-cols-[minmax(0,1fr)_14rem_auto] lg:items-end xl:grid-cols-[minmax(0,28rem)_14rem_minmax(0,1fr)]">
+          <div
+            inert={saving}
+            className="mb-6 grid gap-4 rounded-xl border border-border bg-card p-5 shadow-sm md:grid-cols-[minmax(0,1fr)_14rem] lg:grid-cols-[minmax(0,1fr)_14rem_auto] lg:items-end xl:grid-cols-[minmax(0,28rem)_14rem_minmax(0,1fr)]"
+          >
             <ClientPicker
               clients={clients}
               loading={loadingClients}
@@ -244,14 +329,20 @@ export default function AssessmentPage() {
               draftIds={draftClientIds}
               onSelect={selectClient}
             />
-            <AssessmentDateField value={form.assessmentDate} onChange={(assessmentDate) => updateForm({ assessmentDate })} />
+            {view === "form" ? (
+              <AssessmentDateField value={form.assessmentDate} onChange={(assessmentDate) => updateForm({ assessmentDate })} />
+            ) : (
+              <div className="hidden md:block" />
+            )}
             <div className="md:col-span-2 lg:col-span-1 lg:pb-2.5 lg:text-right">
               <p className="text-xs font-medium text-muted-foreground">{copy.lastAssessment}</p>
               <p className="mt-0.5 text-sm text-card-foreground">
-                {!lookUpLastAssessment ? (
+                {!hasClient ? (
                   <span className="text-muted-foreground">—</span>
-                ) : loadingLastAssessment ? (
+                ) : !loadedHistory ? (
                   <span className="text-muted-foreground">{copy.loading}</span>
+                ) : !records ? (
+                  <span className="text-muted-foreground">—</span>
                 ) : lastAssessmentDate ? (
                   formatDate(lastAssessmentDate, locale)
                 ) : (
@@ -261,14 +352,75 @@ export default function AssessmentPage() {
             </div>
           </div>
 
+          <div role="tablist" inert={saving} aria-label={copy.title} className="mb-6 flex gap-6 border-b border-border">
+            {(["form", "history"] as const).map((v) => (
+              <button
+                key={v}
+                id={`tab-${v}`}
+                type="button"
+                role="tab"
+                aria-selected={view === v}
+                aria-controls="assessment-view"
+                onClick={() => setView(v)}
+                className={cn(
+                  "-mb-px border-b-2 pb-3 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  view === v ? "border-action text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {v === "form" ? (form.editing ? copy.tabEdit : copy.tabNew) : copy.tabHistory}
+                {v === "history" && records && records.length > 0 && (
+                  <span className="ml-1.5 text-xs tabular-nums text-muted-foreground">{records.length}</span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          <div id="assessment-view" role="tabpanel" aria-labelledby={`tab-${view}`}>
+          {view === "history" ? (
+            records?.length ? (
+              <AssessmentHistory
+                records={records}
+                onEdit={(r) => {
+                  if (form.id === r.id) setView("form"); // already being corrected: keep what was typed
+                  else if (formIsEmpty) startEdit(r);
+                  else setToEdit(r);
+                }}
+                onDelete={setToDelete}
+              />
+            ) : (
+              <div className="rounded-xl border border-border bg-card px-6 py-16 text-center text-sm text-muted-foreground shadow-sm">
+                {!hasClient ? (
+                  copy.historyNoClient
+                ) : !loadedHistory ? (
+                  copy.loading
+                ) : records ? (
+                  copy.historyEmpty
+                ) : (
+                  <div role="alert" className="flex flex-col items-center gap-3">
+                    {copy.historyFailed}
+                    <Button variant="outline" size="sm" onClick={() => void loadHistory(selectedClientId)}>
+                      {copy.retry}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )
+          ) : (
           <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
-            <div className="space-y-6">
+            {/* Locked while saving, so nothing typed in between is lost when the form empties. */}
+            <fieldset disabled={saving} className="min-w-0 space-y-6">
+              {form.editing && (
+                <p className="flex items-center gap-2.5 rounded-xl border border-border bg-card px-5 py-3 text-sm text-card-foreground shadow-sm">
+                  <Pencil className="size-4 shrink-0 text-muted-foreground" />
+                  {copy.editingNote(dayOf(form.editing.date))}
+                </p>
+              )}
               <FormSection progressLabel={copy.progress} id="basics" title={copy.basics} description={copy.basicsHint} filled={basicsFilled} total={4}>
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   <SexToggle value={form.sex} onChange={(sex) => updateForm({ sex })} />
-                  <MeasureField label={copy.age} unit={copy.yearsUnit} value={form.age} onChange={(age) => updateForm({ age })} placeholder="32" />
-                  <MeasureField label={copy.height} unit="cm" value={form.height} onChange={(height) => updateForm({ height })} placeholder="175" />
-                  <MeasureField label={copy.weight} unit="kg" value={form.weight} onChange={(weight) => updateForm({ weight })} placeholder="72.5" />
+                  <MeasureField label={copy.age} unit={copy.yearsUnit} value={form.age} onChange={(age) => updateForm({ age })} error={errorFor("age")} placeholder="32" />
+                  <MeasureField label={copy.height} unit="cm" value={form.height} onChange={(height) => updateForm({ height })} error={errorFor("height")} placeholder="175" />
+                  <MeasureField label={copy.weight} unit="kg" value={form.weight} onChange={(weight) => updateForm({ weight })} error={errorFor("weight")} placeholder="72.5" />
                 </div>
               </FormSection>
 
@@ -288,6 +440,7 @@ export default function AssessmentPage() {
                       unit="cm"
                       value={form.circumferences[key]}
                       onChange={setCircumference(key)}
+                      error={errorFor(circumferenceField(key))}
                     />
                   ))}
                 </div>
@@ -324,6 +477,7 @@ export default function AssessmentPage() {
                             unit="cm"
                             value={form.circumferences[row.left]}
                             onChange={setCircumference(row.left)}
+                            error={errorFor(circumferenceField(row.left))}
                           />
                         </div>
                         <div role="cell">
@@ -333,6 +487,7 @@ export default function AssessmentPage() {
                             unit="cm"
                             value={form.circumferences[row.right]}
                             onChange={setCircumference(row.right)}
+                            error={errorFor(circumferenceField(row.right))}
                           />
                         </div>
                       </div>
@@ -356,6 +511,7 @@ export default function AssessmentPage() {
                       unit="mm"
                       value={form.skinfolds[site]}
                       onChange={setSkinfold(site)}
+                      error={errorFor(skinfoldField(site))}
                     />
                   ))}
                 </div>
@@ -364,12 +520,30 @@ export default function AssessmentPage() {
               <FormSection progressLabel={copy.progress} id="photos" title={copy.photos} description={copy.photosHint} filled={photosFilled} total={3}>
                 <PhotoSlots
                   photos={photos}
-                  onChange={(pose, file) =>
-                    setPhotosByClient((p) => ({ ...p, [draftKey]: { ...(p[draftKey] ?? emptyPosePhotos()), [pose]: file } }))
+                  saved={form.savedPhotos}
+                  onChange={(pose, file) => {
+                    updateForm({}); // keeps the draft, and so its id, even if photos are all there is
+                    setPhotosByClient((p) => ({ ...p, [draftKey]: { ...(p[draftKey] ?? emptyPosePhotos()), [pose]: file } }));
+                  }}
+                  onRemoveSaved={(pose) =>
+                    updateForm({ savedPhotos: Object.fromEntries(Object.entries(form.savedPhotos).filter(([k]) => k !== pose)) })
                   }
                 />
               </FormSection>
-            </div>
+
+              <FormSection id="observations" title={copy.observations} description={copy.observationsHint}>
+                <textarea
+                  aria-labelledby="observations-title"
+                  rows={4}
+                  maxLength={MAX_OBSERVATIONS}
+                  value={form.observations}
+                  onChange={(e) => updateForm({ observations: e.target.value })}
+                  className="w-full resize-y rounded-lg border border-border bg-card px-3 py-2.5 text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </FormSection>
+
+              <div className="flex justify-end">{saveButton}</div>
+            </fieldset>
 
             <div className="order-first xl:sticky xl:top-8 xl:order-none">
               <AssessmentSummary
@@ -383,6 +557,8 @@ export default function AssessmentPage() {
               />
             </div>
           </div>
+          )}
+          </div>
         </div>
       </main>
 
@@ -390,10 +566,32 @@ export default function AssessmentPage() {
         isOpen={confirmClear}
         onClose={() => setConfirmClear(false)}
         onConfirm={clearForm}
-        title={copy.clearTitle}
-        message={selectedName ? copy.clearMessageFor(selectedName) : copy.clearMessage}
-        confirmLabel={copy.clearForm}
+        title={form.editing ? copy.cancelEditTitle : copy.clearTitle}
+        message={form.editing ? copy.cancelEditMessage : selectedName ? copy.clearMessageFor(selectedName) : copy.clearMessage}
+        confirmLabel={form.editing ? copy.cancelEdit : copy.clearForm}
         confirmLoadingLabel={copy.clearing}
+        cancelLabel={copy.cancel}
+      />
+      <ConfirmModal
+        isOpen={toEdit !== null}
+        onClose={() => setToEdit(null)}
+        onConfirm={() => {
+          if (toEdit) startEdit(toEdit);
+        }}
+        title={copy.replaceDraftTitle}
+        message={copy.replaceDraftMessage}
+        confirmLabel={copy.replaceDraft}
+        cancelLabel={copy.cancel}
+      />
+      <ConfirmModal
+        isOpen={toDelete !== null}
+        onClose={() => setToDelete(null)}
+        onConfirm={async () => {
+          if (toDelete) await removeRecord(toDelete);
+        }}
+        title={copy.deleteTitle}
+        message={toDelete ? copy.deleteMessage(dayOf(toDelete.date)) : ""}
+        confirmLabel={copy.delete}
         cancelLabel={copy.cancel}
       />
     </div>

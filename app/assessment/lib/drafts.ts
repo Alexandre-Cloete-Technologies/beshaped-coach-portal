@@ -1,7 +1,7 @@
-import { CIRCUMFERENCE_KEYS, SKINFOLD_SITES, type CircumferenceKey, type Sex } from "./fields";
+import { CIRCUMFERENCE_KEYS, PHOTO_POSES, SKINFOLD_SITES, type CircumferenceKey, type PhotoPose, type Sex } from "./fields";
 
 /**
- * Assessment drafts, kept in this browser until assessments are saved to the database. One draft per client, so
+ * Assessment drafts, kept in this browser until the coach saves them (`store.ts`). One draft per client, so
  * switching clients never carries one client's numbers over to another. Stored per coach (by uid), so a shared
  * browser doesn't show one coach's client measurements to another.
  */
@@ -13,6 +13,12 @@ const storageKey = (uid: string) => `${KEY_PREFIX}:${uid}`;
 export const NO_CLIENT = "";
 
 export interface ClientDraft {
+  /** The assessment's document id, made with the draft so that saving twice can't make two records. */
+  id: string;
+  /** Set when a saved assessment is being corrected: its saved date, and its `updatedAt` when it was opened. */
+  editing: { date: string; seconds: number; nanoseconds: number } | null;
+  /** Storage paths of the photos the corrected assessment already has. */
+  savedPhotos: Partial<Record<PhotoPose, string>>;
   assessmentDate: string;
   sex: Sex | "";
   height: string;
@@ -20,6 +26,7 @@ export interface ClientDraft {
   age: string;
   circumferences: Record<CircumferenceKey, string>;
   skinfolds: Record<string, string>;
+  observations: string;
 }
 
 export interface DraftStore {
@@ -30,8 +37,13 @@ export interface DraftStore {
   drafts: Record<string, ClientDraft>;
 }
 
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+
 export function emptyDraft(today: string): ClientDraft {
   return {
+    id: newId(),
+    editing: null,
+    savedPhotos: {},
     assessmentDate: today,
     sex: "",
     height: "",
@@ -39,12 +51,15 @@ export function emptyDraft(today: string): ClientDraft {
     age: "",
     circumferences: Object.fromEntries(CIRCUMFERENCE_KEYS.map((k) => [k, ""])) as Record<CircumferenceKey, string>,
     skinfolds: Object.fromEntries(SKINFOLD_SITES.map((s) => [s, ""])),
+    observations: "",
   };
 }
 
-/** Nothing typed yet (the date doesn't count: it's filled in on its own). */
+/** Nothing typed yet (the date doesn't count: it's filled in on its own). A correction is never empty. */
 export function isEmptyDraft(d: ClientDraft): boolean {
   return (
+    !d.editing &&
+    !d.observations.trim() &&
     !d.sex &&
     !d.height.trim() &&
     !d.weight.trim() &&
@@ -59,6 +74,14 @@ const text = (v: unknown) => (typeof v === "string" ? v : "");
 /** A draft from stored JSON, with every field present and of the right type. */
 function readClientDraft(raw: Record<string, unknown>, today: string, circumferenceSource?: Record<string, unknown>): ClientDraft {
   const d = emptyDraft(today);
+  d.id = text(raw.id) || d.id;
+  const editing = raw.editing as ClientDraft["editing"] | undefined;
+  if (editing && typeof editing.seconds === "number" && typeof editing.nanoseconds === "number") {
+    d.editing = { date: text(editing.date), seconds: editing.seconds, nanoseconds: editing.nanoseconds };
+    const saved = (raw.savedPhotos as Record<string, unknown> | undefined) ?? {};
+    for (const { key } of PHOTO_POSES) if (text(saved[key])) d.savedPhotos[key] = text(saved[key]);
+  }
+  d.observations = text(raw.observations);
   d.assessmentDate = text(raw.assessmentDate) || today;
   d.sex = raw.sex === "female" || raw.sex === "male" ? raw.sex : "";
   d.height = text(raw.height);
