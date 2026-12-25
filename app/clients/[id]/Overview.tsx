@@ -13,6 +13,8 @@ import { fetchClientPlans } from "@/app/nutrition/lib/clientPlans";
 import Panel, { Badge, EmptyState, Stat } from "./components/Panel";
 import LineChart from "./components/LineChart";
 import { parseLocalDate } from "@/app/assessment/lib/dates";
+import ChangeCoachModal from "@/app/components/ChangeCoachModal";
+import { useStaff } from "@/lib/staff";
 import { LatestAssessment, type Assessments } from "./AssessmentPanels";
 import StatusBadge from "./components/StatusBadge";
 import {
@@ -74,12 +76,14 @@ export default function Overview({
   weights,
   assessments,
   onSelectTab,
+  onCoachChange,
 }: {
   client: ClientProfile;
   workoutLogs: Logs;
   weights: Weights;
   assessments: Assessments;
   onSelectTab: (tab: ClientTab) => void;
+  onCoachChange: (coachId: string | null) => void;
 }) {
   const copy = useMessages().clientDetail;
   const f = useClientFormats();
@@ -108,9 +112,37 @@ export default function Overview({
                 <dd className="min-w-0 break-words text-foreground">{value}</dd>
               </div>
             ))}
+            <CoachRow client={client} onChange={onCoachChange} />
           </dl>
         </Panel>
       </div>
+    </div>
+  );
+}
+
+/** Admins see and change the client's coach; a coach's clients are always their own, so they don't get this row. */
+function CoachRow({ client, onChange }: { client: ClientProfile; onChange: (coachId: string | null) => void }) {
+  const t = useMessages();
+  const staff = useStaff();
+  const [open, setOpen] = useState(false);
+  if (!staff) return null;
+  const coach = staff.find((s) => s.id === client.coachId);
+  return (
+    <div className="grid grid-cols-[7rem_1fr] gap-3">
+      <dt className="text-muted-foreground">{t.coach}</dt>
+      <dd className="flex min-w-0 items-baseline justify-between gap-3">
+        <span className={cn("min-w-0 break-words", coach ? "text-foreground" : "font-medium text-amber-600 dark:text-amber-400")}>
+          {coach ? (t.placeholders[coach.name] ?? coach.name) : t.changeCoach.noCoach}
+        </span>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="shrink-0 font-medium text-beshaped-dark-green hover:underline dark:text-beshaped-green"
+        >
+          {coach ? t.changeCoach.change : t.changeCoach.choose}
+        </button>
+        {open && <ChangeCoachModal client={client} staff={staff} onClose={() => setOpen(false)} onChanged={onChange} />}
+      </dd>
     </div>
   );
 }

@@ -2,11 +2,12 @@
 
 import { X, Eye, EyeOff } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
-import { collection, setDoc, Timestamp, getDocs, doc, query, where } from "firebase/firestore";
+import { collection, setDoc, Timestamp, getDocs, doc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { createAccountForClient } from "@/lib/firebase/auth";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { assignProgramToClient } from "@/lib/programAssignment";
+import { useStaff, useStaffLabel } from "@/lib/staff";
 
 import { useToast } from "@/lib/toast";
 import { useMessages } from "@/lib/i18n/LocaleProvider";
@@ -27,7 +28,8 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
   const [loadingPrograms, setLoadingPrograms] = useState(true);
   const { uid: coachUid, role: coachRole } = useSignedInCoach();
   // Admin only: staff accounts a new client can be assigned to. A coach always assigns to themselves.
-  const [coaches, setCoaches] = useState<{ id: string; name: string; email: string; isAdmin: boolean }[]>([]);
+  const coaches = useStaff() ?? [];
+  const coachLabel = useStaffLabel();
 
   const [formData, setFormData] = useState({
     username: "",
@@ -61,38 +63,11 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
       }
     };
 
-    const fetchCoaches = async () => {
-      if (coachRole !== "admin") return;
-      try {
-        const staffSnapshot = await getDocs(
-          query(collection(db, "users"), where("role", "in", ["coach", "admin"]))
-        );
-        if (cancelled) return;
-        setCoaches(
-          staffSnapshot.docs.map((d) => {
-            const data = d.data();
-            const name = data.displayName || data.username || data.email || "Unnamed coach";
-            return { id: d.id, name, email: data.email || "", isAdmin: data.role === "admin" };
-          })
-        );
-      } catch (error) {
-        console.error("Error fetching coaches:", error);
-      }
-    };
-
     fetchPrograms();
-    fetchCoaches();
     return () => {
       cancelled = true;
     };
-  }, [coachRole, coachUid]);
-
-  /** Role and email too: staff names in `users` aren't reliable (e.g. a coach named "Admin"). */
-  const coachLabel = (coach: (typeof coaches)[number]) => {
-    const details = [coach.isAdmin ? t.admin : t.coach, coach.id === coachUid ? copy.you : null].filter(Boolean).join(", ");
-    const email = coach.email && coach.email !== coach.name ? ` · ${coach.email}` : "";
-    return `${t.placeholders[coach.name] ?? coach.name} (${details})${email}`;
-  };
+  }, []);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;

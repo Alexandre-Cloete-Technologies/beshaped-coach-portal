@@ -12,6 +12,7 @@ import { isArchivedClient, isClientInScope } from "@/lib/coachScope";
 import { profilePhotoUrl } from "@/lib/profilePhoto";
 import { getClientProfilePhotoUrl, setClientProfilePhotoUrl } from "@/lib/clientProfilePhotoCache";
 import { initialsOf } from "@/lib/initials";
+import { coachIdOf } from "@/lib/staff";
 import { useMessages } from "@/lib/i18n/LocaleProvider";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -40,6 +41,8 @@ export interface ClientProfile {
   goals: string | null;
   /** Archived by `setClientArchived`: sign-in is off and the client is hidden from lists. */
   archived: boolean;
+  /** The uid of the client's coach (`users.assignedCoachId`). */
+  coachId: string | null;
   /** The program doc id behind `users.currentProgram` (a reference), or null. */
   currentProgramId: string | null;
   currentProgramName: string | null;
@@ -140,6 +143,7 @@ async function loadClient(clientId: string, scope: Parameters<typeof isClientInS
       memberSince: toDate(data.createdAt),
       goals: data.goals == null || data.goals === "" ? null : String(data.goals),
       archived: isArchivedClient(data),
+      coachId: coachIdOf(data.assignedCoachId),
       currentProgramId,
       currentProgramName,
       activeProgram,
@@ -384,7 +388,7 @@ function ClientWorkspace({ client }: { client: ClientProfile }) {
 
       {panel(
         "overview",
-        <Overview client={profile} workoutLogs={workoutLogs} weights={weights} assessments={assessments} onSelectTab={selectTab} />
+        <Overview client={profile} workoutLogs={workoutLogs} weights={weights} assessments={assessments} onSelectTab={selectTab} onCoachChange={(coachId) => setProfile((p) => ({ ...p, coachId }))} />
       )}
       {panel("workout-history", <WorkoutHistory workoutLogs={workoutLogs} />)}
       {panel(
