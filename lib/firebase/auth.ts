@@ -77,8 +77,8 @@ export const createAccountForClient = async (
 
   try {
     const { user } = await createUserWithEmailAndPassword(secondaryAuth, email, password);
-    await updateProfile(user, { displayName });
     try {
+      await updateProfile(user, { displayName });
       await writeProfile(user.uid);
     } catch (error) {
       await user.delete().catch((deleteError) => {

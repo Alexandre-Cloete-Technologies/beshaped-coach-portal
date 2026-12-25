@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import { db } from "@/lib/firebase";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { useToast } from "@/lib/toast";
+import { matchesExercise } from "@/lib/exerciseSearch";
 import { useMessages } from "@/lib/i18n/LocaleProvider";
 import { Button } from "@/components/ui/button";
 import ConfirmModal from "./ConfirmModal";
@@ -77,6 +78,7 @@ function WorkoutEditorDialog({
   const toast = useToast();
   const copy = useMessages().workouts;
   const equipmentLabels = useMessages().equipment;
+  const muscleLabels = useMessages().muscles;
   const { uid, role } = useSignedInCoach();
 
   const [initial] = useState(() => {
@@ -109,20 +111,11 @@ function WorkoutEditorDialog({
   );
   const libraryById = useMemo(() => new Map(library.map((e) => [e.id, e])), [library]);
   const filteredLibrary = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     return library.filter((ex) => {
       if (selectedCategories.size > 0 && !selectedCategories.has(ex.muscleGroup)) return false;
-      if (!q) return true;
-      return (
-        ex.name.toLowerCase().includes(q) ||
-        ex.muscleGroup.toLowerCase().includes(q) ||
-        ex.equipment.toLowerCase().includes(q) ||
-        // The words on screen too, when the portal is in Afrikaans
-        (copy.groups[ex.muscleGroup] ?? "").toLowerCase().includes(q) ||
-        (equipmentLabels[ex.equipment] ?? "").toLowerCase().includes(q)
-      );
+      return matchesExercise(searchQuery, ex, { groups: copy.groups, equipment: equipmentLabels, muscles: muscleLabels });
     });
-  }, [library, searchQuery, selectedCategories, copy, equipmentLabels]);
+  }, [library, searchQuery, selectedCategories, copy, equipmentLabels, muscleLabels]);
 
   // What each row shows: muscle group and equipment from the library, or flagged if it's no longer there.
   const displayRows: CreateWorkoutExercise[] = rows.map((r) => {

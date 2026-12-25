@@ -12,6 +12,7 @@ import { requireServerResult } from "@/lib/firebase/serverResult";
 import { MUSCLE_GROUP_ORDER, exerciseGroupFromDoc } from "@/lib/exerciseConstants";
 
 import { useToast } from "@/lib/toast";
+import { matchesExercise } from "@/lib/exerciseSearch";
 import { useMessages } from "@/lib/i18n/LocaleProvider";
 interface Exercise {
   id: string;
@@ -112,18 +113,9 @@ export default function ExercisesPage() {
       ? exercises.filter((ex) => selectedCategories.has(getDisplayGroup(ex)))
       : exercises;
 
-    const q = searchQuery.trim().toLowerCase();
-    if (q) {
-      working = working.filter(
-        (ex) =>
-          ex.name.toLowerCase().includes(q) ||
-          ex.muscleGroup.toLowerCase().includes(q) ||
-          ex.equipment.toLowerCase().includes(q) ||
-          // The words on screen too, when the portal is in Afrikaans
-          (groupLabels[ex.muscleGroup] ?? "").toLowerCase().includes(q) ||
-          (equipmentLabels[ex.equipment] ?? "").toLowerCase().includes(q)
-      );
-    }
+    working = working.filter((ex) =>
+      matchesExercise(searchQuery, ex, { groups: groupLabels, equipment: equipmentLabels, muscles: t.muscles })
+    );
 
     working.forEach((exercise) => {
       const group = getDisplayGroup(exercise);
@@ -131,7 +123,7 @@ export default function ExercisesPage() {
     });
 
     return groups;
-  }, [exercises, searchQuery, selectedCategories, groupLabels, equipmentLabels]);
+  }, [exercises, searchQuery, selectedCategories, groupLabels, equipmentLabels, t.muscles]);
 
   const toggleCategory = (cat: string) => {
     setSelectedCategories((prev) => {

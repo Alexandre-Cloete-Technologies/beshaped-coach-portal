@@ -792,6 +792,16 @@ const en = {
     notLoaded: "The program isn't loaded. Refresh the page and try again.",
     saved: "Program saved.",
     saveFailed: "Couldn't save the program. Try again.",
+    // Saving a change that removes days clients already logged
+    loggedDaysTitle: "Remove workouts clients already logged?",
+    loggedDaysMessage: (clients: number, workouts: number) =>
+      `Your changes remove days where ${clients === 1 ? "1 client has" : `${clients} clients have`} already started, finished or skipped ${workouts === 1 ? "a workout" : `${workouts} workouts`}:`,
+    loggedWorkouts: (n: number) => `${n} ${n === 1 ? "workout" : "workouts"}`,
+    moreClients: (n: number) => `and ${n} more`,
+    loggedDaysEffect:
+      "Those workouts stay in each client's history but no longer belong to the program, and a workout in progress can't be continued from it.",
+    saveAnyway: "Save anyway",
+    savingAnyway: "Saving…",
     syncFailed:
       "The program was saved, but some clients' upcoming workouts couldn't be updated. Click Save changes again to retry.",
     // Loading a saved program
@@ -1130,6 +1140,13 @@ const en = {
     reset: "Reset",
     adding: "Adding…",
     failed: "Failed to add client. Please try again.",
+    errors: {
+      "auth/email-already-in-use": "There's already an account with this email address. Use a different one.",
+      "auth/invalid-email": "That email address isn't valid. Check it and try again.",
+      "auth/weak-password": "That password is too weak. Use at least 6 characters.",
+      "auth/network-request-failed": "No internet connection. Check it and try again.",
+    } as Record<string, string>,
+    addedWithoutProgram: "The client was added, but their program couldn't be set up. Assign it again with Assign program.",
   },
   assignProgram: {
     subtitle: "Give one of your clients a training program",
@@ -2070,6 +2087,15 @@ const af: typeof en = {
     notLoaded: "Die program is nie gelaai nie. Herlaai die blad en probeer weer.",
     saved: "Program gestoor.",
     saveFailed: "Kon nie die program stoor nie. Probeer weer.",
+    loggedDaysTitle: "Verwyder oefensessies wat kliënte reeds aangeteken het?",
+    loggedDaysMessage: (clients: number, workouts: number) =>
+      `Jou veranderinge verwyder dae waar ${clients === 1 ? "1 kliënt" : `${clients} kliënte`} reeds ${workouts === 1 ? "'n oefensessie" : `${workouts} oefensessies`} begin, voltooi of oorgeslaan het:`,
+    loggedWorkouts: (n: number) => `${n} ${n === 1 ? "oefensessie" : "oefensessies"}`,
+    moreClients: (n: number) => `en nog ${n}`,
+    loggedDaysEffect:
+      "Daardie oefensessies bly in elke kliënt se geskiedenis, maar hoort nie meer by die program nie, en 'n oefensessie wat aan die gang is, kan nie van daar af voortgesit word nie.",
+    saveAnyway: "Stoor in elk geval",
+    savingAnyway: "Stoor…",
     syncFailed:
       "Die program is gestoor, maar sommige kliënte se komende oefensessies kon nie bygewerk word nie. Kliek weer Stoor veranderinge om weer te probeer.",
     loadingProgram: "Laai program",
@@ -2401,6 +2427,13 @@ const af: typeof en = {
     reset: "Herstel",
     adding: "Voeg by…",
     failed: "Kon nie die kliënt byvoeg nie. Probeer weer.",
+    errors: {
+      "auth/email-already-in-use": "Daar is reeds 'n rekening met hierdie e-posadres. Gebruik 'n ander een.",
+      "auth/invalid-email": "Daardie e-posadres is nie geldig nie. Kyk daarna en probeer weer.",
+      "auth/weak-password": "Daardie wagwoord is te swak. Gebruik ten minste 6 karakters.",
+      "auth/network-request-failed": "Geen internetverbinding nie. Kyk daarna en probeer weer.",
+    } as Record<string, string>,
+    addedWithoutProgram: "Die kliënt is bygevoeg, maar die program kon nie opgestel word nie. Ken dit weer toe met Ken program toe.",
   },
   assignProgram: {
     subtitle: "Gee een van jou kliënte 'n oefenprogram",

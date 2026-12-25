@@ -220,10 +220,24 @@ const createDefaultProgram = (phaseName: (n: number) => string = englishPhaseNam
 
 // === Firestore payload helper (shared by create and update) ===
 
+/** Workout days in the program's busiest week, shown to members as "N days per week" (rest and empty days don't count). */
+const workoutDaysPerWeek = (phases: ProgramFormData["phases"]): number => {
+  const perWeek = new Map<string, number>();
+  phases.forEach((phase) =>
+    phase.workouts.forEach((workout, i) => {
+      if (workout.isRestDay || !workout.exercises?.length) return;
+      const week = `${phase.phaseId}_${workout.weekNumber || Math.floor(i / 7) + 1}`;
+      perWeek.set(week, (perWeek.get(week) ?? 0) + 1);
+    })
+  );
+  return Math.max(0, ...perWeek.values());
+};
+
 export const toFirestorePayload = (data: ProgramFormData) => ({
   name: (data.name || "").trim(),
   description: (data.description || "").trim(),
   totalDuration: data.phases.reduce((acc, phase) => acc + phase.durationWeeks, 0),
+  daysPerWeek: workoutDaysPerWeek(data.phases),
   accessType: data.accessType,
   price: data.accessType === "paid" ? (data.price ?? 0) : null,
   phases: data.phases.map((phase, phaseIdx) => ({

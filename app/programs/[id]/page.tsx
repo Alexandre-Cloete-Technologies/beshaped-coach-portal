@@ -9,6 +9,7 @@ import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { useToast } from "@/lib/toast";
 import { useMessages } from "@/lib/i18n/LocaleProvider";
 import { Button, buttonVariants } from "@/components/ui/button";
+import ConfirmModal from "../../components/ConfirmModal";
 import Navbar from "../../components/Navbar";
 import ProgramBuilder from "../components/ProgramBuilder";
 import {
@@ -16,7 +17,15 @@ import {
   toFirestorePayload,
   type ProgramFormData,
 } from "../lib/useProgramEditor";
-import { syncWorkoutLogsForProgramChange, WorkoutLogSyncError } from "../lib/workoutLogSync";
+import {
+  findLoggedClientsOnRemovedDays,
+  syncWorkoutLogsForProgramChange,
+  WorkoutLogSyncError,
+  type AffectedClient,
+} from "../lib/workoutLogSync";
+
+/** Clients named in the warning; the rest are counted. */
+const NAMED_CLIENTS = 5;
 
 export default function ProgramDetailPage() {
   const params = useParams();
@@ -29,7 +38,8 @@ export default function ProgramDetailPage() {
 function ProgramDetail({ programId }: { programId: string }) {
   const { uid, role } = useSignedInCoach();
   const toast = useToast();
-  const copy = useMessages().programs;
+  const t = useMessages();
+  const copy = t.programs;
 
   // The last version saved to Firestore (and synced to clients' workout logs). The editor compares against it.
   const [program, setProgram] = useState<ProgramFormData | null>(null);
@@ -39,6 +49,8 @@ function ProgramDetail({ programId }: { programId: string }) {
   const [error, setError] = useState<"not-found" | "failed" | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
+  // A save that removes days clients already logged, waiting for the coach's OK. Nothing is written yet.
+  const [pendingSave, setPendingSave] = useState<{ data: ProgramFormData; clients: AffectedClient[] } | null>(null);
 
   useEffect(() => {
     const fetchProgram = async () => {
@@ -90,11 +102,29 @@ function ProgramDetail({ programId }: { programId: string }) {
     }
     setSaving(true);
     try {
+      const clients = await findLoggedClientsOnRemovedDays(program, data, doc(db, "programs", programId), { uid, role });
+      if (clients.length > 0) {
+        setPendingSave({ data, clients });
+        setSaving(false);
+        return;
+      }
+    } catch (err) {
+      console.error("Error checking clients' logged workouts:", err);
+      toast.error(copy.saveFailed);
+      setSaving(false);
+      return;
+    }
+    await writeProgram(program, data);
+  };
+
+  const writeProgram = async (previous: ProgramFormData, data: ProgramFormData) => {
+    setSaving(true);
+    try {
       const programRef = doc(db, "programs", programId);
       await updateDoc(programRef, toFirestorePayload(data));
       // Bring clients' open workout logs in line. If this fails, `program` stays the old version on purpose: the
       // editor keeps showing unsaved changes, and saving again re-runs the update from the old version.
-      await syncWorkoutLogsForProgramChange(program, data, programRef, { uid, role });
+      await syncWorkoutLogsForProgramChange(previous, data, programRef, { uid, role });
       setProgram(data);
       toast.success(copy.saved);
     } catch (err) {
@@ -161,13 +191,49 @@ function ProgramDetail({ programId }: { programId: string }) {
   }
 
   return (
-    <ProgramBuilder
-      key={programId}
-      initialProgram={program}
-      saving={saving}
-      backHref="/programs"
-      onSave={handleSave}
-      defaultExpandAllPhases
-    />
+    <>
+      <ProgramBuilder
+        key={programId}
+        initialProgram={program}
+        saving={saving}
+        backHref="/programs"
+        onSave={handleSave}
+        defaultExpandAllPhases
+      />
+      <ConfirmModal
+        isOpen={pendingSave !== null}
+        onClose={() => setPendingSave(null)}
+        onConfirm={async () => {
+          if (pendingSave) await writeProgram(program, pendingSave.data);
+        }}
+        title={copy.loggedDaysTitle}
+        message={
+          pendingSave && (
+            <>
+              <p>
+                {copy.loggedDaysMessage(
+                  pendingSave.clients.length,
+                  pendingSave.clients.reduce((sum, c) => sum + c.workouts, 0)
+                )}
+              </p>
+              <ul className="my-3 space-y-1 text-card-foreground">
+                {pendingSave.clients.slice(0, NAMED_CLIENTS).map((c) => (
+                  <li key={c.id} className="flex justify-between gap-4">
+                    <span className="truncate">{t.placeholders[c.name] ?? c.name}</span>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">{copy.loggedWorkouts(c.workouts)}</span>
+                  </li>
+                ))}
+                {pendingSave.clients.length > NAMED_CLIENTS && (
+                  <li className="text-muted-foreground">{copy.moreClients(pendingSave.clients.length - NAMED_CLIENTS)}</li>
+                )}
+              </ul>
+              <p>{copy.loggedDaysEffect}</p>
+            </>
+          )
+        }
+        confirmLabel={copy.saveAnyway}
+        confirmLoadingLabel={copy.savingAnyway}
+      />
+    </>
   );
 }

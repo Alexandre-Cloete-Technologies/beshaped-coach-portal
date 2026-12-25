@@ -1,7 +1,7 @@
 "use client";
 
 import { X, Eye, EyeOff } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { collection, setDoc, Timestamp, getDocs, doc, query, where } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { createAccountForClient } from "@/lib/firebase/auth";
@@ -21,6 +21,7 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
   const t = useMessages();
   const copy = t.addClient;
   const [loading, setLoading] = useState(false);
+  const submittingRef = useRef(false);
   const [showPassword, setShowPassword] = useState(false);
   const [programs, setPrograms] = useState<{id: string; name: string}[]>([]);
   const [loadingPrograms, setLoadingPrograms] = useState(true);
@@ -114,6 +115,9 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // A second submit before the first re-render would create the account twice and break the first one.
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setLoading(true);
 
     try {
@@ -158,7 +162,13 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
       // If a program was selected: its userPrograms doc and a scheduled workoutLog per program day
       if (formData.currentProgram) {
         const selectedProgramObj = programs.find((p) => p.id === formData.currentProgram);
-        await assignProgramToClient(uid, formData.currentProgram, selectedProgramObj?.name);
+        try {
+          await assignProgramToClient(uid, formData.currentProgram, selectedProgramObj?.name);
+        } catch (error) {
+          // The client exists by now, so "try again" would only hit "email already in use".
+          console.error("Error assigning the new client's program:", error);
+          toast.error(copy.addedWithoutProgram);
+        }
       }
 
       // Reset form
@@ -180,8 +190,9 @@ export default function AddClientModal({ isOpen, onClose, onClientAdded }: AddCl
       onClose();
     } catch (error) {
       console.error("Error adding client:", error);
-      toast.error(copy.failed);
+      toast.error(copy.errors[(error as { code?: string })?.code ?? ""] ?? copy.failed);
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   };
