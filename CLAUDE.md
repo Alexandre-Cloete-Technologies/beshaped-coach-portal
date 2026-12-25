@@ -24,7 +24,7 @@ any Firestore/Storage work.
   `toFirestorePayload`) and `programs/lib/workoutLogSync.ts` (rewrites clients' open workoutLogs when a program changes)
 - `app/nutrition/`: plan templates (`NutritionBuilder`, also edits a client's copy at `client-plans/[id]`), meals,
   foods; data in `nutrition/lib/` (`foodItems`, `savedMeals`, `planStore`, `clientPlans`, live stores in `liveCollection`)
-- `app/workouts/`, `app/exercises/`: saved-workout and exercise libraries · `app/assessment/`: check-in form (WIP)
+- `app/workouts/`, `app/exercises/`: saved-workout and exercise libraries · `app/assessment/`: check-in form, history and charts
 - `app/components/`: shared modals and cards (`AddClientModal`, `AssignProgramModal`, `AnatomyGifPicker`, …)
 - `lib/firebase/`: `config`, `auth`, generic `firestore` CRUD, `storage` upload helpers · `lib/workoutLogSeed.ts`
 
@@ -63,6 +63,10 @@ any Firestore/Storage work.
   own copy to `userNutritionPlans` (names and macros resolved, no coach `notes`) and archives their active one in the
   same batch. Entry/option ids are the item/alternative ids and must stay stable: the app's ticks
   (`nutritionDayLogs.eaten`) point at them. Optional fields are omitted, not null.
+- Assessments (`app/assessment/lib/store.ts`): one `assessments` doc per client per measuring day (`date`, YYYY-MM-DD).
+  Unmeasured values are left out, never 0/null; the ranges in `LIMITS` are checked again in the backend rules, so change
+  both. The doc id is made with the draft (saving twice = one record); a correction is refused if `updatedAt` moved.
+  Photos are Storage paths under `progressPhotos/{uid}/assessments/{id}/`. Lean and fat mass are worked out, not stored.
 - `createdBy` on programs/exercises is a literal (`"coach"` / `"admin"`), not a uid. On `workouts` it is the
   signed-in coach's uid, with `createdByRole` from the claim.
 - Language: every text a coach sees comes from `lib/i18n/messages.ts` (`en` and `af`, same keys) via `useMessages()`;

@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/lib/toast";
 import { useMessages } from "@/lib/i18n/LocaleProvider";
 import { PHOTO_POSES, type PhotoPose } from "../lib/fields";
+import StoredPhoto from "./StoredPhoto";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const ACCEPT = "image/png,image/jpeg,image/webp";
@@ -19,16 +20,29 @@ export function emptyPosePhotos(): PosePhotos {
 /** One photo per pose (front, side, back), so every assessment's photos line up for comparison. */
 export default function PhotoSlots({
   photos,
+  saved,
   onChange,
+  onRemoveSaved,
 }: {
   photos: PosePhotos;
+  /** Photos the assessment already has (Storage paths); a new file for the same pose replaces it. */
+  saved: Partial<Record<PhotoPose, string>>;
   onChange: (pose: PhotoPose, file: File | null) => void;
+  onRemoveSaved: (pose: PhotoPose) => void;
 }) {
   const copy = useMessages().assessment;
   return (
     <div className="grid max-w-xl grid-cols-3 gap-4">
       {PHOTO_POSES.map(({ key, label }) => (
-        <PhotoSlot key={key} label={copy.poses[key] ?? label} file={photos[key]} onChange={(file) => onChange(key, file)} />
+        <PhotoSlot
+          key={key}
+          label={copy.poses[key] ?? label}
+          file={photos[key]}
+          savedPath={saved[key]}
+          onChange={(file) => onChange(key, file)}
+          // Removing a new file brings the saved photo back; removing that one takes it off the assessment.
+          onRemove={() => (photos[key] ? onChange(key, null) : onRemoveSaved(key))}
+        />
       ))}
     </div>
   );
@@ -37,17 +51,21 @@ export default function PhotoSlots({
 function PhotoSlot({
   label,
   file,
+  savedPath,
   onChange,
+  onRemove,
 }: {
   label: string;
   file: File | null;
-  onChange: (file: File | null) => void;
+  savedPath?: string;
+  onChange: (file: File) => void;
+  onRemove: () => void;
 }) {
   const toast = useToast();
   const copy = useMessages().assessment;
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
-  const preview = file !== null;
+  const preview = file !== null || savedPath !== undefined;
 
   const accept = (candidate: File | undefined) => {
     if (!candidate) return;
@@ -94,9 +112,13 @@ function PhotoSlot({
           !preview && (dragging ? "border-primary bg-primary/5" : "border-border bg-muted/30 hover:border-foreground/20")
         )}
       >
-        {file ? (
+        {preview ? (
           <>
-            <LocalImage file={file} alt={copy.photoAlt(label)} />
+            {file ? (
+              <LocalImage file={file} alt={copy.photoAlt(label)} />
+            ) : (
+              <StoredPhoto path={savedPath!} alt={copy.photoAlt(label)} />
+            )}
             <div className="absolute inset-x-0 bottom-0 flex items-center justify-end gap-1.5 bg-gradient-to-t from-black/60 to-transparent p-2 pt-8">
               <button
                 type="button"
@@ -108,7 +130,7 @@ function PhotoSlot({
               </button>
               <button
                 type="button"
-                onClick={() => onChange(null)}
+                onClick={onRemove}
                 aria-label={copy.removePhoto(label)}
                 className="flex size-8 items-center justify-center rounded-lg bg-white/90 text-neutral-900 shadow-sm transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >

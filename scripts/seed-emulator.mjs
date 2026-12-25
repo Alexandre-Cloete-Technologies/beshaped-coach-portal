@@ -4,7 +4,7 @@
  * Creates two coaches, one admin, clients for each coach, one client-only account (no role claim),
  * a few unassigned/legacy clients, programs, userPrograms and logs, and nutrition data: the system foods (from
  * beshaped-backend/data/system-foods.json), coach foods, saved meals, plan templates by two coaches, and for
- * client-a-01 an active and a stopped plan with a week of day logs. Safe to re-run: fixed IDs,
+ * client-a-01 an active and a stopped plan with a week of day logs, and three assessments. Safe to re-run: fixed IDs,
  * overwritten each time. Logs and links use the 2026-10-19 shapes (workoutLogs data contract): id strings
  * for userId/programId, program log ids by workoutLogId(), timeStartedAt/timeCompletedAt.
  *
@@ -580,8 +580,45 @@ async function seedNutrition() {
   );
 }
 
+// Three made-up assessments for client-a-01 (shape: app/assessment/lib/store.ts). The first has no body fat: not all
+// seven skinfolds were measured.
+async function seedAssessments() {
+  const batch = db.batch();
+  const days = [
+    { back: 120, weightKg: 74, waist: 82, folds: { triceps: 20, abdominal: 24, thigh: 26 } },
+    { back: 60, weightKg: 72, waist: 79, folds: [14, 14, 19, 16, 22, 18, 24], bodyFatPercent: 24.5 },
+    { back: 7, weightKg: 70.5, waist: 76.5, folds: [12, 12, 17, 14, 19, 15, 21], bodyFatPercent: 21.9 },
+  ];
+  const sites = ["chest", "midaxillary", "triceps", "subscapular", "abdominal", "suprailiac", "thigh"];
+  days.forEach(({ back, weightKg, waist, folds, bodyFatPercent }, i) => {
+    batch.set(db.doc(`assessments/seed-assessment-a01-${i + 1}`), {
+      userId: "client-a-01",
+      date: dateKey(daysAgo(back)),
+      sex: "female",
+      age: 32,
+      heightCm: 170,
+      weightKg,
+      circumferencesCm: { waist, hip: waist + 20, leftThigh: 54 - i, rightThigh: 54.5 - i },
+      skinfoldsMm: Array.isArray(folds) ? Object.fromEntries(sites.map((s, n) => [s, folds[n]])) : folds,
+      results: {
+        bmi: Math.round((weightKg / 1.7 ** 2) * 10) / 10,
+        ...(bodyFatPercent ? { bodyFatPercent, bodyFatMethod: "jackson-pollock-7-siri" } : {}),
+      },
+      ...(i === 2 ? { observations: "Waist down again. Sleeping better." } : {}),
+      createdBy: "coach-a",
+      createdByRole: "coach",
+      createdAt: daysAgo(back),
+      updatedBy: "coach-a",
+      updatedAt: daysAgo(back),
+    });
+  });
+  await batch.commit();
+  console.log(`Seeded ${days.length} assessments for client-a-01.`);
+}
+
 seed()
   .then(seedNutrition)
+  .then(seedAssessments)
   .then(
     () => process.exit(0),
     (err) => {
