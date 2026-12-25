@@ -429,8 +429,8 @@ function BodyweightPanel({
 }
 
 /**
- * Meal photos (`nutritionLogs`): what the app records about eating today. Its plan screen doesn't read the coach's
- * plan or save ticks yet, so plan adherence would read as 0% for every client; this counts photos instead.
+ * Meal photos (`nutritionLogs`) from the last 7 days. Foods ticked off in the client's plan (`nutritionDayLogs`) aren't
+ * counted here; the Nutrition tab shows those.
  */
 function NutritionPanel({
   clientId,

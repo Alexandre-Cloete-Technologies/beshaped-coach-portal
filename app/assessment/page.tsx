@@ -236,7 +236,7 @@ export default function AssessmentPage() {
           />
 
           {/* Who and when */}
-          <div className="mb-6 grid gap-4 rounded-xl border border-border bg-card p-5 shadow-sm md:grid-cols-[minmax(0,1fr)_14rem] lg:grid-cols-[minmax(0,28rem)_14rem_minmax(0,1fr)] lg:items-end">
+          <div className="mb-6 grid gap-4 rounded-xl border border-border bg-card p-5 shadow-sm md:grid-cols-[minmax(0,1fr)_14rem] lg:grid-cols-[minmax(0,1fr)_14rem_auto] lg:items-end xl:grid-cols-[minmax(0,28rem)_14rem_minmax(0,1fr)]">
             <ClientPicker
               clients={clients}
               loading={loadingClients}
