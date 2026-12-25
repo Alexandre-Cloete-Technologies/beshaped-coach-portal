@@ -1,9 +1,10 @@
 "use client";
 
-import { Search, Trash2, AlertTriangle, Archive, ArchiveRestore } from "lucide-react";
+import { Search, Trash2, AlertTriangle, Archive, ArchiveRestore, UserCog } from "lucide-react";
 import Sidebar from "../components/Sidebar";
 import AddClientModal from "../components/AddClientModal";
 import AssignProgramModal from "../components/AssignProgramModal";
+import ChangeCoachModal from "../components/ChangeCoachModal";
 import { FilterChips } from "../components/SearchBar";
 import Link from "next/link";
 import Image from "next/image";
@@ -12,6 +13,7 @@ import { getDoc } from "firebase/firestore";
 import { useSignedInCoach } from "@/lib/auth/AuthProvider";
 import { fetchScopedClients, getDocsWhereIn, isArchivedClient } from "@/lib/coachScope";
 import { clientRemovalErrorMessage, deleteClientPermanently, setClientArchived } from "@/lib/clientRemoval";
+import { coachIdOf, useStaff } from "@/lib/staff";
 import { completedAt, formatLastWorkout } from "@/lib/clientActivity";
 import { initialsOf } from "@/lib/initials";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
@@ -26,6 +28,10 @@ type ActivityFilter = "all" | "active" | "quiet";
 /** The program filter's values besides a program's own key. */
 const ALL_PROGRAMS = "all";
 const NO_PROGRAM = "none";
+
+/** The same for the coach filter (admins). */
+const ALL_COACHES = "all";
+const NO_COACH = "none";
 
 /** What the confirm dialog is about to do to a client. */
 type RemovalAction = "archive" | "restore" | "delete";
@@ -46,6 +52,7 @@ type ClientListItem = {
   currentProgram: string;
   /** Tells programs with the same name apart: the program's id, or its name in old data; null without a program. */
   programKey: string | null;
+  coachId: string | null;
   /** Latest finished workout, from the client's workoutLogs. */
   lastWorkoutAt: Date | null;
   /** Can't sign in, and hidden from lists unless "Show archived" is on. */
@@ -121,6 +128,10 @@ export default function ClientsPage() {
   const [showArchived, setShowArchived] = useState(false);
   const [activity, setActivity] = useState<ActivityFilter>("all");
   const [programFilter, setProgramFilter] = useState(ALL_PROGRAMS);
+  const [coachFilter, setCoachFilter] = useState(ALL_COACHES);
+  const [changingCoach, setChangingCoach] = useState<{ id: string; name: string; coachId: string | null } | null>(null);
+  // Admins only; null until loaded, or for a coach.
+  const staff = useStaff();
   const [pending, setPending] = useState<{ action: RemovalAction; id: string; name: string } | null>(null);
   const [working, setWorking] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -201,6 +212,7 @@ export default function ClientsPage() {
         avatarGradient: gradients[gradientIndex],
         currentProgram: programName,
         programKey,
+        coachId: coachIdOf(data.assignedCoachId),
         lastWorkoutAt: lastWorkout.get(doc.id) ?? null,
         archived: isArchivedClient(data),
       } satisfies ClientListItem;
@@ -242,8 +254,14 @@ export default function ClientsPage() {
   // The chosen program can leave the list (its last client moved or was archived): show everyone again.
   const program =
     programFilter === NO_PROGRAM || programOptions.some(([key]) => key === programFilter) ? programFilter : ALL_PROGRAMS;
+  // An id that isn't a coach's (a removed account, old data) counts as no coach: nobody but an admin sees that client.
+  const coachOf = (client: ClientListItem) => staff?.find((s) => s.id === client.coachId) ?? null;
+  const matchesCoach = (client: ClientListItem) =>
+    !staff || coachFilter === ALL_COACHES || (coachOf(client)?.id ?? NO_COACH) === coachFilter;
   const inProgram = listed.filter(
-    (c) => program === ALL_PROGRAMS || (program === NO_PROGRAM ? c.programKey === null : c.programKey === program)
+    (c) =>
+      matchesCoach(c) &&
+      (program === ALL_PROGRAMS || (program === NO_PROGRAM ? c.programKey === null : c.programKey === program))
   );
   const activityOptions = (
     [
@@ -258,7 +276,7 @@ export default function ClientsPage() {
     const query = searchQuery.trim().toLowerCase();
     return [client.name, client.email, client.currentProgram].some((text) => text.toLowerCase().includes(query));
   });
-  const isFiltered = searchQuery.trim() !== "" || activity !== "all" || program !== ALL_PROGRAMS;
+  const isFiltered = searchQuery.trim() !== "" || activity !== "all" || program !== ALL_PROGRAMS || (staff !== null && coachFilter !== ALL_COACHES);
 
   const openAction = (e: React.MouseEvent, action: RemovalAction, client: { id: string; name: string }) => {
     e.preventDefault();
@@ -378,6 +396,22 @@ export default function ClientsPage() {
                     </option>
                   ))}
                 </select>
+                {staff && (
+                  <select
+                    aria-label={copy.coachFilter}
+                    value={coachFilter}
+                    onChange={(e) => setCoachFilter(e.target.value)}
+                    className="h-8 max-w-full rounded-lg border border-border bg-card px-2 text-xs font-medium text-card-foreground focus:outline-none focus:ring-2 focus:ring-ring sm:max-w-64"
+                  >
+                    <option value={ALL_COACHES}>{copy.allCoaches}</option>
+                    <option value={NO_COACH}>{t.changeCoach.noCoach}</option>
+                    {staff.map((member) => (
+                      <option key={member.id} value={member.id}>
+                        {t.placeholders[member.name] ?? member.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             )}
           </div>
@@ -393,6 +427,11 @@ export default function ClientsPage() {
                   <th className="text-left py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     {copy.currentProgram}
                   </th>
+                  {staff && (
+                    <th className="text-left py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                      {t.coach}
+                    </th>
+                  )}
                   <th className="text-left py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     {t.common.lastWorkout}
                   </th>
@@ -404,19 +443,19 @@ export default function ClientsPage() {
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
+                    <td colSpan={staff ? 5 : 4} className="py-8 text-center text-sm text-muted-foreground">
                       {t.common.loadingClients}
                     </td>
                   </tr>
                 ) : error ? (
                   <tr>
-                    <td colSpan={4} className="py-8 text-center text-sm text-red-500">
+                    <td colSpan={staff ? 5 : 4} className="py-8 text-center text-sm text-red-500">
                       {copy.loadFailed}
                     </td>
                   </tr>
                 ) : filteredClients.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
+                    <td colSpan={staff ? 5 : 4} className="py-8 text-center text-sm text-muted-foreground">
                       {isFiltered
                         ? copy.noMatch
                         : archivedCount > 0
@@ -464,6 +503,19 @@ export default function ClientsPage() {
                         </Link>
                       </td>
 
+                      {/* Coach (admins) */}
+                      {staff && (
+                        <td className="py-3 px-4">
+                          <Link
+                            href={`/clients/${client.id}`}
+                            title={coachOf(client)?.email}
+                            className={`block text-sm ${coachOf(client) ? "text-card-foreground" : "font-medium text-amber-600 dark:text-amber-400"}`}
+                          >
+                            {coachOf(client) ? (t.placeholders[coachOf(client)!.name] ?? coachOf(client)!.name) : t.changeCoach.noCoach}
+                          </Link>
+                        </td>
+                      )}
+
                       {/* Last workout (amber after a quiet week) */}
                       <td className="py-3 px-4">
                         <Link href={`/clients/${client.id}`} className="flex items-center gap-2 text-sm text-card-foreground">
@@ -480,6 +532,16 @@ export default function ClientsPage() {
                       {/* Actions */}
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1">
+                          {staff && (
+                            <button
+                              onClick={() => setChangingCoach({ id: client.id, name: client.name, coachId: client.coachId })}
+                              className="p-2 rounded-lg text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
+                              title={t.changeCoach.change}
+                              aria-label={t.changeCoach.title(client.name)}
+                            >
+                              <UserCog className="w-4 h-4" />
+                            </button>
+                          )}
                           {client.archived ? (
                             <button
                               onClick={(e) => openAction(e, "restore", client)}
@@ -538,6 +600,15 @@ export default function ClientsPage() {
           fetchUsers(); // Refresh client program data after assignment
         }}
       />
+
+      {changingCoach && staff && (
+        <ChangeCoachModal
+          client={changingCoach}
+          staff={staff}
+          onClose={() => setChangingCoach(null)}
+          onChanged={(coachId) => setClients((prev) => prev.map((c) => (c.id === changingCoach.id ? { ...c, coachId } : c)))}
+        />
+      )}
 
       {/* Archive / restore / delete confirmation */}
       {pending && (
