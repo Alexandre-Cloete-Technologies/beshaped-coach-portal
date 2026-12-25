@@ -4,6 +4,7 @@ import { Search, Trash2, AlertTriangle, Archive, ArchiveRestore } from "lucide-r
 import Sidebar from "../components/Sidebar";
 import AddClientModal from "../components/AddClientModal";
 import AssignProgramModal from "../components/AssignProgramModal";
+import { FilterChips } from "../components/SearchBar";
 import Link from "next/link";
 import Image from "next/image";
 import { useEffect, useMemo, useState } from "react";
@@ -17,10 +18,14 @@ import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
 import { profilePhotoUrl } from "@/lib/profilePhoto";
 import { setClientProfilePhotoUrl } from "@/lib/clientProfilePhotoCache";
 
-
-
 /** A client counts as quiet after this many days without a finished workout. */
 const QUIET_AFTER_DAYS = 7;
+
+type ActivityFilter = "all" | "active" | "quiet";
+
+/** The program filter's values besides a program's own key. */
+const ALL_PROGRAMS = "all";
+const NO_PROGRAM = "none";
 
 /** What the confirm dialog is about to do to a client. */
 type RemovalAction = "archive" | "restore" | "delete";
@@ -39,6 +44,8 @@ type ClientListItem = {
   photo: string;
   avatarGradient: string;
   currentProgram: string;
+  /** Tells programs with the same name apart: the program's id, or its name in old data; null without a program. */
+  programKey: string | null;
   /** Latest finished workout, from the client's workoutLogs. */
   lastWorkoutAt: Date | null;
   /** Can't sign in, and hidden from lists unless "Show archived" is on. */
@@ -100,13 +107,6 @@ function ClientsTableRowAvatar({
   );
 }
 
-// const engagementConfig = {
-//   "Very High": { dots: 3, color: "bg-emerald-500" },
-//   High: { dots: 3, color: "bg-emerald-500" },
-//   Medium: { dots: 2, color: "bg-amber-500" },
-//   Low: { dots: 1, color: "bg-red-500" },
-// };
-
 export default function ClientsPage() {
   const { uid, role } = useSignedInCoach();
   const { locale } = useLocale();
@@ -119,6 +119,8 @@ export default function ClientsPage() {
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
+  const [activity, setActivity] = useState<ActivityFilter>("all");
+  const [programFilter, setProgramFilter] = useState(ALL_PROGRAMS);
   const [pending, setPending] = useState<{ action: RemovalAction; id: string; name: string } | null>(null);
   const [working, setWorking] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -171,11 +173,14 @@ export default function ClientsPage() {
       
       // Resolve current program name if it's a reference
       let programName = "No Program";
+      let programKey: string | null = null;
       if (data.currentProgram) {
         if (typeof data.currentProgram === 'string') {
           programName = data.currentProgram;
+          programKey = programName === "No Program" ? null : `name:${programName}`;
         } else if (typeof data.currentProgram === 'object' && data.currentProgram.path) {
           // It's a reference
+          programKey = data.currentProgram.id;
           try {
             const programDoc = await getDoc(data.currentProgram);
             if (programDoc.exists()) {
@@ -195,6 +200,7 @@ export default function ClientsPage() {
         photo: profilePhotoUrl(data.profilePhoto),
         avatarGradient: gradients[gradientIndex],
         currentProgram: programName,
+        programKey,
         lastWorkoutAt: lastWorkout.get(doc.id) ?? null,
         archived: isArchivedClient(data),
       } satisfies ClientListItem;
@@ -222,14 +228,37 @@ export default function ClientsPage() {
   const archivedCount = clients.filter((c) => c.archived).length;
   const activeCount = clients.length - archivedCount;
 
-  const filteredClients = clients.filter(client => {
-    if (client.archived && !showArchived) return false;
+  // Fixed for the visit, so "N days ago" and the quiet marker don't shift while the coach reads the page.
+  const [now] = useState(() => new Date());
+  const isQuiet = (client: ClientListItem) =>
+    client.lastWorkoutAt === null || now.getTime() - client.lastWorkoutAt.getTime() >= QUIET_AFTER_DAYS * 86_400_000;
+  const matchesActivity = (client: ClientListItem, filter: ActivityFilter) =>
+    filter === "all" || isQuiet(client) === (filter === "quiet");
+
+  const listed = clients.filter((c) => showArchived || !c.archived);
+  const programOptions = [...new Map(listed.flatMap((c) => (c.programKey ? [[c.programKey, c.currentProgram] as const] : [])))].sort(
+    (a, b) => a[1].localeCompare(b[1])
+  );
+  // The chosen program can leave the list (its last client moved or was archived): show everyone again.
+  const program =
+    programFilter === NO_PROGRAM || programOptions.some(([key]) => key === programFilter) ? programFilter : ALL_PROGRAMS;
+  const inProgram = listed.filter(
+    (c) => program === ALL_PROGRAMS || (program === NO_PROGRAM ? c.programKey === null : c.programKey === program)
+  );
+  const activityOptions = (
+    [
+      ["all", t.dashboard.filterAll],
+      ["active", t.dashboard.filterActive],
+      ["quiet", t.dashboard.filterQuiet(QUIET_AFTER_DAYS)],
+    ] as const
+  ).map(([value, label]) => ({ value, label, count: inProgram.filter((c) => matchesActivity(c, value)).length }));
+
+  const filteredClients = inProgram.filter((client) => {
+    if (!matchesActivity(client, activity)) return false;
     const query = searchQuery.trim().toLowerCase();
     return [client.name, client.email, client.currentProgram].some((text) => text.toLowerCase().includes(query));
   });
-
-  // Fixed for the visit, so "N days ago" and the quiet marker don't shift while the coach reads the page.
-  const [now] = useState(() => new Date());
+  const isFiltered = searchQuery.trim() !== "" || activity !== "all" || program !== ALL_PROGRAMS;
 
   const openAction = (e: React.MouseEvent, action: RemovalAction, client: { id: string; name: string }) => {
     e.preventDefault();
@@ -331,6 +360,26 @@ export default function ClientsPage() {
                 {t.common.addClient}
               </button>
             </div>
+
+            {!loading && !error && listed.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-3">
+                <FilterChips filters={activityOptions} filter={activity} onFilterChange={setActivity} />
+                <select
+                  aria-label={copy.programFilter}
+                  value={program}
+                  onChange={(e) => setProgramFilter(e.target.value)}
+                  className="h-8 max-w-full rounded-lg border border-border bg-card px-2 text-xs font-medium text-card-foreground focus:outline-none focus:ring-2 focus:ring-ring sm:max-w-64"
+                >
+                  <option value={ALL_PROGRAMS}>{copy.allPrograms}</option>
+                  <option value={NO_PROGRAM}>{t.dashboard.filterNoProgram}</option>
+                  {programOptions.map(([key, name]) => (
+                    <option key={key} value={key}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {/* Table */}
@@ -368,7 +417,7 @@ export default function ClientsPage() {
                 ) : filteredClients.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
-                      {searchQuery.trim()
+                      {isFiltered
                         ? copy.noMatch
                         : archivedCount > 0
                           ? copy.noActive
@@ -421,7 +470,7 @@ export default function ClientsPage() {
                           <span
                             aria-hidden
                             className={`h-1.5 w-1.5 rounded-full ${
-                              client.lastWorkoutAt === null || now.getTime() - client.lastWorkoutAt.getTime() >= QUIET_AFTER_DAYS * 86_400_000 ? "bg-amber-500" : "bg-emerald-500"
+                              isQuiet(client) ? "bg-amber-500" : "bg-emerald-500"
                             }`}
                           />
                           {formatLastWorkout(client.lastWorkoutAt, t.clientDetail, locale, now)}

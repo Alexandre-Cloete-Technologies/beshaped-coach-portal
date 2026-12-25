@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MUSCLE_GROUP_ORDER, exerciseGroupFromDoc, getCategoryFromMuscle } from "@/lib/exerciseConstants";
+import { MUSCLE_GROUP_ORDER, exerciseGroupFromDoc } from "@/lib/exerciseConstants";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { requireServerResult } from "@/lib/firebase/serverResult";
@@ -100,7 +100,6 @@ export interface WorkoutCard {
 
 // The shared list and rule (lib/exerciseConstants): includes Neck, same grouping as every other exercise list.
 export const muscleGroupOrder: string[] = [...MUSCLE_GROUP_ORDER];
-export { getCategoryFromMuscle };
 
 // === Save check ===
 

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { collection, getDocs, query, where, type DocumentData } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { requireServerResult } from "@/lib/firebase/serverResult";
+import { listAssessments, type AssessmentRecord } from "@/app/assessment/lib/store";
 
 /**
  * The client's own logs as the client page reads them: workoutLogs (every status), bodyWeightLogs and progressPhotos,
@@ -255,6 +256,28 @@ export function useBodyWeightLogs(clientId: string) {
 /** The client's progress photos, newest first. */
 export function useProgressPhotos(clientId: string) {
   return useUserCollection(clientId, "progressPhotos", mapProgressPhotos);
+}
+
+/** The client's saved assessments, newest measuring day first. */
+export function useAssessments(clientId: string): LoadState<AssessmentRecord[]> & { reload: () => void } {
+  const [state, setState] = useState<LoadState<AssessmentRecord[]>>({ status: "loading" });
+  const [reloadKey, setReloadKey] = useState(0);
+  const reload = useCallback(() => setReloadKey((k) => k + 1), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    listAssessments(clientId)
+      .then((data) => !cancelled && setState({ status: "ready", data }))
+      .catch((error) => {
+        console.error("Error loading assessments:", error);
+        if (!cancelled) setState({ status: "error" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId, reloadKey]);
+
+  return { ...state, reload };
 }
 
 /** Whether a log is a program day (it has a program and a week/day), so its "Phase · Week · Day" means something. */

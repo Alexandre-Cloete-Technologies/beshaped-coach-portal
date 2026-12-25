@@ -11,6 +11,7 @@ import {
 } from "firebase/firestore";
 import { deleteObject, ref, uploadBytes } from "firebase/storage";
 import { db, storage } from "@/lib/firebase";
+import { requireServerResult } from "@/lib/firebase/serverResult";
 import type { PortalRole } from "@/lib/auth/AuthProvider";
 import { computeBmi, jacksonPollock7BodyFat } from "./bodyComposition";
 import { localDateString } from "./dates";
@@ -213,7 +214,7 @@ export async function deleteAssessment(record: AssessmentRecord): Promise<void> 
 /** A client's assessments, newest measuring day first. Sorted here, so it needs no index. */
 export async function listAssessments(userId: string): Promise<AssessmentRecord[]> {
   const snapshot = await getDocs(query(collection(db, "assessments"), where("userId", "==", userId)));
-  return snapshot.docs
+  return requireServerResult(snapshot).docs
     .map((d) => ({ ...d.data(), id: d.id }) as AssessmentRecord)
     .filter((r) => typeof r.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.date))
     .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));

@@ -39,33 +39,47 @@ export default function SearchBar<T extends string>({
         />
       </div>
 
-      {filters && filters.length > 0 && (
-        <div role="radiogroup" aria-label={copy.filterLabel} className="flex flex-wrap gap-1.5">
-          {filters.map((option) => {
-            const active = option.value === filter;
-            return (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => onFilterChange?.(option.value)}
-                className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors",
-                  active
-                    ? "border-action bg-action text-white"
-                    : "border-border bg-card text-card-foreground hover:bg-accent"
-                )}
-              >
-                {option.label}
-                <span className={cn("tabular-nums", active ? "text-white/80" : "text-muted-foreground")}>
-                  {option.count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {filters && filters.length > 0 && <FilterChips filters={filters} filter={filter} onFilterChange={onFilterChange} />}
+    </div>
+  );
+}
+
+/** A row of filter chips, one of them chosen, each with how many items it matches. */
+export function FilterChips<T extends string>({
+  filters,
+  filter,
+  onFilterChange,
+}: {
+  filters: FilterOption<T>[];
+  filter?: T;
+  onFilterChange?: (value: T) => void;
+}) {
+  const copy = useMessages().dashboard;
+  return (
+    <div role="radiogroup" aria-label={copy.filterLabel} className="flex flex-wrap gap-1.5">
+      {filters.map((option) => {
+        const active = option.value === filter;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onFilterChange?.(option.value)}
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors",
+              active
+                ? "border-action bg-action text-white"
+                : "border-border bg-card text-card-foreground hover:bg-accent"
+            )}
+          >
+            {option.label}
+            <span className={cn("tabular-nums", active ? "text-white/80" : "text-muted-foreground")}>
+              {option.count}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }

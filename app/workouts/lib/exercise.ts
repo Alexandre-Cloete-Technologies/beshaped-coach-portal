@@ -13,4 +13,4 @@ export interface Exercise {
 /** The muscle groups in display order; the shared list from lib/exerciseConstants (includes Neck). */
 export const muscleGroupOrder: string[] = [...MUSCLE_GROUP_ORDER];
 
-export { getCategoryFromMuscle, exerciseGroupFromDoc } from "@/lib/exerciseConstants";
+export { exerciseGroupFromDoc } from "@/lib/exerciseConstants";

@@ -4,9 +4,6 @@ import WorkoutEditorView from "../components/WorkoutEditorView";
 import { useWorkoutEditor, type InitialExerciseRef } from "../lib/useWorkoutEditor";
 import { useMessages } from "@/lib/i18n/LocaleProvider";
 
-export type { CreateWorkoutExercise, InitialExerciseRef } from "../lib/useWorkoutEditor";
-export { toCreateWorkoutExercise } from "../lib/useWorkoutEditor";
-
 export type CreateWorkoutPageProps = {
   initialWorkoutName?: string;
   initialDescription?: string;

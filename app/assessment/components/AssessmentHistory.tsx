@@ -5,11 +5,10 @@ import { Pencil, Trash2 } from "lucide-react";
 import LineChart from "@/app/clients/[id]/components/LineChart";
 import { useLocale, useMessages } from "@/lib/i18n/LocaleProvider";
 import { formatDate, parseLocalDate } from "../lib/dates";
-import { LIMB_ROWS, PHOTO_POSES, SKINFOLD_SITES, TORSO_FIELDS } from "../lib/fields";
-import { massSplit, type AssessmentRecord } from "../lib/store";
+import { PHOTO_POSES } from "../lib/fields";
+import { bmiRow, compositionRows, measurementGroups, onlyMeasured } from "../lib/rows";
+import type { AssessmentRecord } from "../lib/store";
 import StoredPhoto from "./StoredPhoto";
-
-type Row = { label: string; unit?: string; value: (r: AssessmentRecord) => number | undefined };
 
 /** A client's saved assessments: how weight and body composition moved, then every value side by side by date. */
 export default function AssessmentHistory({
@@ -38,46 +37,12 @@ export default function AssessmentHistory({
     if (scroller.current) scroller.current.scrollLeft = scroller.current.scrollWidth;
   }, [records]);
 
-  const composition: Row[] = [
-    { label: copy.weight, unit: "kg", value: (r) => r.weightKg },
-    { label: copy.bodyFat, unit: "%", value: (r) => r.results?.bodyFatPercent },
-    { label: copy.leanMass, unit: "kg", value: (r) => massSplit(r)?.leanKg },
-    { label: copy.fatMass, unit: "kg", value: (r) => massSplit(r)?.fatKg },
+  const composition = compositionRows(copy);
+  // Only what was measured at least once.
+  const groups = [
+    ...onlyMeasured([{ title: copy.bodyComposition, rows: [...composition, bmiRow(copy)] }], records),
+    ...measurementGroups(copy, records),
   ];
-  const groups: { title: string; rows: Row[] }[] = [
-    {
-      title: copy.bodyComposition,
-      rows: [...composition, { label: copy.bmi, value: (r: AssessmentRecord) => r.results?.bmi }],
-    },
-    {
-      title: copy.circumferences,
-      rows: [
-        ...TORSO_FIELDS.map(({ key, label }) => ({
-          label: copy.torsoFields[key] ?? label,
-          unit: "cm",
-          value: (r: AssessmentRecord) => r.circumferencesCm?.[key],
-        })),
-        ...LIMB_ROWS.flatMap((row) =>
-          ([["left", copy.left], ["right", copy.right]] as const).map(([side, word]) => ({
-            label: copy.sided(copy.limbRows[row.id] ?? row.label, word),
-            unit: "cm",
-            value: (r: AssessmentRecord) => r.circumferencesCm?.[row[side]],
-          }))
-        ),
-      ],
-    },
-    {
-      title: copy.skinfolds,
-      rows: SKINFOLD_SITES.map((site) => ({
-        label: copy.skinfoldSites[site] ?? site,
-        unit: "mm",
-        value: (r: AssessmentRecord) => r.skinfoldsMm?.[site.toLowerCase()],
-      })),
-    },
-  ]
-    // Only what was measured at least once.
-    .map((g) => ({ ...g, rows: g.rows.filter((row) => records.some((r) => row.value(r) !== undefined)) }))
-    .filter((g) => g.rows.length > 0);
 
   const labelCell = "sticky left-0 z-10 w-44 min-w-44 border-r border-border bg-card px-5 text-left font-normal";
   const iconButton =
