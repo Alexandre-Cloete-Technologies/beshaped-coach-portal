@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Loader2, Pencil, RotateCcw, Save } from "lucide-react";
 import Sidebar from "../components/Sidebar";
 import PageHeader from "../components/PageHeader";
@@ -72,10 +73,16 @@ export default function AssessmentPage() {
   // Saved assessments, tagged with the client they were loaded for; another client means still loading.
   // `records` is null when loading failed.
   const [history, setHistory] = useState<{ clientId: string; records: AssessmentRecord[] | null } | null>(null);
-  const [view, setView] = useState<View>("form");
+  // ?client= (the link on a client's page) opens the page for that client, with &tab=history on their history.
+  const link = useSearchParams();
+  const linkedClientId = link.get("client");
+  const [view, setView] = useState<View>(linkedClientId && link.get("tab") === "history" ? "history" : "form");
 
   // Every client's draft (read once; protected pages only render in the browser, after sign-in).
-  const [store, setStore] = useState<DraftStore>(() => readDraftStore(uid, localToday()));
+  const [store, setStore] = useState<DraftStore>(() => {
+    const saved = readDraftStore(uid, localToday());
+    return linkedClientId ? { ...saved, selectedClientId: linkedClientId } : saved;
+  });
   // Photos per client for this visit only: File objects can't be stored in the browser's storage.
   const [photosByClient, setPhotosByClient] = useState<Record<string, PosePhotos>>({});
   const [confirmClear, setConfirmClear] = useState(false);
@@ -93,6 +100,11 @@ export default function AssessmentPage() {
   const photos = photosByClient[draftKey] ?? emptyPosePhotos();
 
   useEffect(() => writeDraftStore(uid, store), [uid, store]);
+
+  // Used once: a refresh after picking someone else shouldn't jump back to the linked client.
+  useEffect(() => {
+    if (linkedClientId) window.history.replaceState(null, "", window.location.pathname);
+  }, [linkedClientId]);
 
   /** Changes the selected client's draft. */
   const updateForm = (patch: Partial<ClientDraft>) =>

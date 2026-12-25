@@ -26,7 +26,7 @@ any Firestore/Storage work.
   foods; data in `nutrition/lib/` (`foodItems`, `savedMeals`, `planStore`, `clientPlans`, live stores in `liveCollection`)
 - `app/workouts/`, `app/exercises/`: saved-workout and exercise libraries · `app/assessment/`: check-in form, history and charts
 - `app/components/`: shared modals and cards (`AddClientModal`, `AssignProgramModal`, `AnatomyGifPicker`, …)
-- `lib/firebase/`: `config`, `auth`, generic `firestore` CRUD, `storage` upload helpers · `lib/workoutLogSeed.ts`
+- `lib/firebase/`: `config`, `auth`, `functions`, `storage` upload helpers · `lib/workoutLogSeed.ts`
 
 ## Conventions
 - Auth (BSF-71, beshaped-coach-portal#37): `lib/auth/AuthProvider` + `AuthGuard` wrap every route except `/login`. Access needs the Auth

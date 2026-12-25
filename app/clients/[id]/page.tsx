@@ -23,7 +23,7 @@ import WorkoutHistory from "./WorkoutHistory";
 import Progress from "./Progress";
 import ClientPrograms from "./ClientPrograms";
 import Nutrition from "./Nutrition";
-import { useBodyWeightLogs, useClientWorkoutLogs, toDate } from "./lib/clientLogs";
+import { useAssessments, useBodyWeightLogs, useClientWorkoutLogs, toDate } from "./lib/clientLogs";
 import { useClientFormats } from "./lib/formats";
 
 const TABS = ["overview", "workout-history", "progress", "programs", "nutrition"] as const;
@@ -273,6 +273,7 @@ function ClientWorkspace({ client }: { client: ClientProfile }) {
   const searchParams = useSearchParams();
   const workoutLogs = useClientWorkoutLogs(client.id);
   const weights = useBodyWeightLogs(client.id);
+  const assessments = useAssessments(client.id);
   const [profile, setProfile] = useState(client);
 
   // After the coach changes the client's programs, work out again which one the app shows them.
@@ -383,10 +384,19 @@ function ClientWorkspace({ client }: { client: ClientProfile }) {
 
       {panel(
         "overview",
-        <Overview client={profile} workoutLogs={workoutLogs} weights={weights} onSelectTab={selectTab} />
+        <Overview client={profile} workoutLogs={workoutLogs} weights={weights} assessments={assessments} onSelectTab={selectTab} />
       )}
       {panel("workout-history", <WorkoutHistory workoutLogs={workoutLogs} />)}
-      {panel("progress", <Progress clientId={profile.id} workoutLogs={workoutLogs} weights={weights} />)}
+      {panel(
+        "progress",
+        <Progress
+          clientId={profile.id}
+          archived={profile.archived}
+          workoutLogs={workoutLogs}
+          weights={weights}
+          assessments={assessments}
+        />
+      )}
       {panel(
         "programs",
         <ClientPrograms

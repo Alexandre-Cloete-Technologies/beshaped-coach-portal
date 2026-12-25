@@ -7,6 +7,7 @@ import { useMessages } from "@/lib/i18n/LocaleProvider";
 import { cn } from "@/lib/utils";
 import Panel, { EmptyState, Stat } from "./components/Panel";
 import LineChart from "./components/LineChart";
+import { AssessmentSection, type Assessments } from "./AssessmentPanels";
 import {
   isSameDay,
   sessionMetrics,
@@ -45,19 +46,33 @@ function Retry({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-/** Measured progress only: bodyweight, each exercise per session (the app's measures) and progress photos. */
+/** Measured progress only: bodyweight, assessments, each exercise per session (the app's measures) and progress photos. */
 export default function Progress({
   clientId,
+  archived,
   workoutLogs,
   weights,
+  assessments,
 }: {
   clientId: string;
+  archived: boolean;
   workoutLogs: Logs;
   weights: Weights;
+  assessments: Assessments;
 }) {
+  const copy = useMessages().clientDetail;
+  const f = useClientFormats();
   return (
     <div className="space-y-6">
       <BodyweightSection weights={weights} />
+      <AssessmentSection
+        clientId={clientId}
+        archived={archived}
+        assessments={assessments}
+        f={f}
+        loading={<Loading label={copy.loading} />}
+        failed={<Retry onRetry={assessments.reload} />}
+      />
       <StrengthSection logs={workoutLogs} />
       <PhotosSection clientId={clientId} weights={weights} />
     </div>

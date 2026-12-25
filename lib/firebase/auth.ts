@@ -8,7 +8,6 @@ import {
   signOut,
   sendPasswordResetEmail,
   updateProfile,
-  User,
   UserCredential,
 } from 'firebase/auth';
 import { app, auth, AUTH_EMULATOR_URL, USE_EMULATORS } from './config';
@@ -24,33 +23,6 @@ export const signIn = async (
     return await signInWithEmailAndPassword(auth, email, password);
   } catch (error) {
     console.error('Error signing in:', error);
-    throw error;
-  }
-};
-
-/**
- * Create a new user with email and password
- */
-export const signUp = async (
-  email: string,
-  password: string,
-  displayName?: string
-): Promise<UserCredential> => {
-  try {
-    const userCredential = await createUserWithEmailAndPassword(
-      auth,
-      email,
-      password
-    );
-
-    // Update profile with display name if provided
-    if (displayName && userCredential.user) {
-      await updateProfile(userCredential.user, { displayName });
-    }
-
-    return userCredential;
-  } catch (error) {
-    console.error('Error signing up:', error);
     throw error;
   }
 };
@@ -115,11 +87,4 @@ export const resetPassword = async (email: string): Promise<void> => {
     console.error('Error sending password reset email:', error);
     throw error;
   }
-};
-
-/**
- * Get the current user
- */
-export const getCurrentUser = (): User | null => {
-  return auth.currentUser;
 };

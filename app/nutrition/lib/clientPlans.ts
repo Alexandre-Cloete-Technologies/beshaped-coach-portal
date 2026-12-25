@@ -385,9 +385,3 @@ export async function fetchDayLogs(userId: string, from: string, to: string): Pr
 export function entryCount(day: ClientPlanDay): number {
   return day.meals.reduce((n, m) => n + m.entries.length, 0);
 }
-
-/** The day type the client follows on a date: the one holding that weekday, else the first. */
-export function dayTypeFor(plan: ClientPlanContent, date: Date): ClientPlanDay | undefined {
-  const weekday = (date.getDay() + 6) % 7; // 0 = Monday
-  return plan.days.find((d) => d.weekdays.includes(weekday)) ?? plan.days[0];
-}

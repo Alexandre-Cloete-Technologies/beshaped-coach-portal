@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowRight, Camera, Dumbbell, Loader2, Scale } from "lucide-react";
+import { ArrowRight, Camera, ClipboardList, Dumbbell, Loader2, Scale } from "lucide-react";
 import { collection, getDocs, query, where } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { requireServerResult } from "@/lib/firebase/serverResult";
@@ -12,6 +12,8 @@ import { cn } from "@/lib/utils";
 import { fetchClientPlans } from "@/app/nutrition/lib/clientPlans";
 import Panel, { Badge, EmptyState, Stat } from "./components/Panel";
 import LineChart from "./components/LineChart";
+import { parseLocalDate } from "@/app/assessment/lib/dates";
+import { LatestAssessment, type Assessments } from "./AssessmentPanels";
 import StatusBadge from "./components/StatusBadge";
 import {
   dayKey,
@@ -70,11 +72,13 @@ export default function Overview({
   client,
   workoutLogs,
   weights,
+  assessments,
   onSelectTab,
 }: {
   client: ClientProfile;
   workoutLogs: Logs;
   weights: Weights;
+  assessments: Assessments;
   onSelectTab: (tab: ClientTab) => void;
 }) {
   const copy = useMessages().clientDetail;
@@ -89,6 +93,7 @@ export default function Overview({
       </div>
       <div className="space-y-6">
         <BodyweightPanel weights={weights} f={f} onSelectTab={onSelectTab} />
+        <AssessmentPanel assessments={assessments} f={f} onSelectTab={onSelectTab} />
         <NutritionPanel clientId={client.id} f={f} onSelectTab={onSelectTab} />
         <Panel title={copy.details}>
           <dl className="space-y-3 text-sm">
@@ -107,6 +112,33 @@ export default function Overview({
         </Panel>
       </div>
     </div>
+  );
+}
+
+function AssessmentPanel({
+  assessments,
+  f,
+  onSelectTab,
+}: {
+  assessments: Assessments;
+  f: ClientFormats;
+  onSelectTab: (tab: ClientTab) => void;
+}) {
+  const t = useMessages();
+  const records = assessments.status === "ready" ? assessments.data : [];
+  return (
+    <Panel
+      title={t.assessment.lastAssessment}
+      description={records.length > 0 ? f.relative(parseLocalDate(records[0].date)!) : undefined}
+      action={records.length > 0 && <PanelLink onClick={() => onSelectTab("progress")}>{t.clientDetail.view}</PanelLink>}
+    >
+      {assessments.status === "loading" && <LoadingRow label={t.clientDetail.loading} />}
+      {assessments.status === "error" && <LoadError onRetry={assessments.reload} />}
+      {assessments.status === "ready" && records.length === 0 && (
+        <EmptyState icon={<ClipboardList className="h-5 w-5" />} title={t.assessment.panelEmpty} hint={t.assessment.panelEmptyHint} />
+      )}
+      {records.length > 0 && <LatestAssessment records={records} f={f} />}
+    </Panel>
   );
 }
 
